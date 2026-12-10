@@ -92,10 +92,13 @@ class DailyTests(unittest.TestCase):
         history = {"version": 1, "records": []}
         self.assertEqual(daily.approved_sources(configuration([source]), history, "curated", False), [])
         for bad_title in ["रुको", "{\\pos(1,2)}", "123"]:
-            source["clip"] = {"kind": "experiment", "english_title": bad_title,
+            source["clip"] = {"kind": "gaming", "english_title": bad_title,
                               "start_seconds": 3, "end_seconds": 15}
             self.assertIsNone(curated_short.clip_details(source))
         source["clip"]["english_title"] = "Watch the Top Float"
+        source["clip"]["kind"] = "experiment"
+        self.assertEqual(daily.approved_sources(configuration([source]), history, "curated", False), [])
+        source["clip"]["kind"] = "gaming"
         candidates = daily.approved_sources(configuration([source]), history, "curated", False)
         self.assertEqual(len(candidates), 1)
         self.assertEqual(curated_short.metadata(candidates[0], source["clip"])["title"],
