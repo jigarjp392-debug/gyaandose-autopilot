@@ -1,0 +1,47 @@
+
+name: GyaanDose Automatic Video Downloader
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  download-gaming-video:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Download original gaming footage
+        run: python commons_download.py
+
+      - name: Install FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+
+      - name: Inspect video and audio
+        run: |
+          ffprobe -v error \
+            -show_format \
+            -show_streams \
+            -of json \
+            download_output/source_video.webm \
+            > download_output/media_info.json
+
+      - name: Upload downloaded video
+        uses: actions/upload-artifact@v4
+        with:
+          name: gyaandose-source-video
+          path: download_output/
+          retention-days: 3
+          if-no-files-found: error
