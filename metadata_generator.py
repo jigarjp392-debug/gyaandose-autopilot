@@ -4,6 +4,7 @@ import json
 import re
 import urllib.request
 import urllib.error
+from gemini_retry import urlopen_with_retry
 
 from pathlib import Path
 from datetime import datetime, timezone
