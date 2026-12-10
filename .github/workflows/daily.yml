@@ -1,0 +1,157 @@
+
+name: GyaanDose Daily Autopilot
+
+on:
+  schedule:
+    - cron: '30 6 * * *'
+    - cron: '30 11 * * *'
+    - cron: '30 15 * * *'
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gyaandose-daily-autopilot
+  cancel-in-progress: false
+
+jobs:
+  daily-autopilot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    env:
+      PYTHONUNBUFFERED: "1"
+      GEMINI_MODEL: gemini-3.5-flash-lite
+      SCHEDULE: ${{ github.event.schedule }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Verify authorized sources
+        run: |
+          python source_registry.py
+
+      - name: Select daily language
+        run: |
+          python - <<'PY'
+          import os
+          import json
+
+          from pathlib import Path
+          from datetime import datetime
+          from zoneinfo import ZoneInfo
+
+          schedule = os.environ.get(
+              "SCHEDULE", ""
+          )
+
+          if schedule == "30 15 * * *":
+              target = "English"
+          else:
+              target = "Hindi/Hinglish"
+
+          report = json.loads(
+              Path(
+                  "registry_output/source_selection.json"
+              ).read_text(encoding="utf-8")
+          )
+
+          selected = []
+
+          for source in report["selected"]:
+
+              language = str(
+                  source.get("language", "")
+              ).lower()
+
+              is_hindi = language in {
+                  "hi",
+                  "hindi",
+                  "hinglish",
+                  "hindi/hinglish"
+              }
+
+              if target == "Hindi/Hinglish":
+                  if is_hindi:
+                      selected.append(source)
+
+              elif language in {"en", "english"}:
+                  selected.append(source)
+
+          candidate = (
+              selected[0]
+              if selected
+              else None
+          )
+
+          result = {
+              "channel": "GyaanDose",
+
+              "checked_at_ist": datetime.now(
+                  ZoneInfo("Asia/Kolkata")
+              ).isoformat(),
+
+              "target_language": target,
+
+              "authorized_candidate_available": (
+                  candidate is not None
+              ),
+
+              "selected_candidate": candidate,
+
+              "source_registry_checked": True,
+
+              "production_integration_pending": True,
+
+              "automatic_upload_enabled": False,
+
+              "video_uploaded": False,
+
+              "status": (
+                  "candidate_ready_for_review"
+                  if candidate
+                  else "skipped_no_authorized_source"
+              )
+          }
+
+          output = Path("daily_output")
+          output.mkdir(exist_ok=True)
+
+          (
+              output / "daily_report.json"
+          ).write_text(
+              json.dumps(
+                  result,
+                  indent=2,
+                  ensure_ascii=False
+              ),
+              encoding="utf-8"
+          )
+
+          print("==========================")
+          print("GYAANDOSE DAILY AUTOPILOT")
+          print("==========================")
+          print("Language:", target)
+          print("Status:", result["status"])
+          print("Automatic upload: DISABLED")
+          print("==========================")
+          PY
+
+      - name: Upload daily report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gyaandose-daily-report
+          path: |
+            daily_output/
+            registry_output/
+          retention-days: 3
+          if-no-files-found: warn
