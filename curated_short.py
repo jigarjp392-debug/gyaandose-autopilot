@@ -4,7 +4,12 @@ import math
 import re
 import subprocess
 
-
+TOPIC_HASHTAGS = {
+    "bgmi": "#BGMI",
+    "gta": "#GTA",
+    "gaming": "#GamingShorts",
+    "ishowspeed": "#IShowSpeed",
+}
 
 def clip_details(source):
     clip = source.get("clip")
@@ -30,10 +35,18 @@ def clip_details(source):
 
 
 def metadata(source, clip):
+    hashtag = clip.get("topic_hashtag")
+    if (
+        not isinstance(hashtag, str)
+        or not re.fullmatch(r"#[A-Za-z][A-Za-z0-9]{1,29}", hashtag)
+        or hashtag.lower() in {"#shorts", "#gaming"}
+    ):
+        hashtag = TOPIC_HASHTAGS.get(clip["kind"], TOPIC_HASHTAGS["gaming"])
     return {
         "title": clip["english_title"],
         "description": (
-            "Edited excerpt with the creator's original audio. #Shorts"
+            "Edited excerpt with the creator's original audio."
+            f"\n\n#Shorts #Gaming {hashtag}"
             f"\n\nOriginal: {source['title']} by {source['author']}"
             f"\nSource: {source['source_page']}"
             f"\nLicense: {source['license']} ({source['license_url']})"

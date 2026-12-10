@@ -119,6 +119,24 @@ class DailyTests(unittest.TestCase):
             with self.assertRaises(daily.PipelineError):
                 daily.SourceRedirect().redirect_request(request, None, 302, "", {}, url)
 
+    def test_curated_description_keeps_attribution_and_relevant_hashtags(self):
+        source = approval()
+        clip = {"kind": "gta", "english_title": "A Day in Vice City"}
+        for configured, expected in [
+            (None, "#GTA"),
+            ("#GTAVI", "#GTAVI"),
+            ("#SHORTS", "#GTA"),
+            ("#GTA #Other", "#GTA"),
+            ("#GTA\nInjected", "#GTA"),
+        ]:
+            with self.subTest(configured=configured):
+                description = curated_short.metadata(
+                    source, dict(clip, topic_hashtag=configured)
+                )["description"]
+                self.assertIn(f"\n#Shorts #Gaming {expected}\n", description)
+                self.assertIn(source["source_page"], description)
+                self.assertIn(source["license_url"], description)
+
     def public_source(self):
         source = approval()
         source["clip"] = {
