@@ -1,0 +1,35 @@
+
+name: GyaanDose Gaming Autopilot
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  discover-gaming-videos:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Discover popular gaming videos
+        env:
+          YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
+        run: python discover.py
+
+      - name: Save gaming candidates
+        uses: actions/upload-artifact@v4
+        with:
+          name: gyaandose-gaming-candidates
+          path: gaming_output/
+          retention-days: 7
+          if-no-files-found: error
