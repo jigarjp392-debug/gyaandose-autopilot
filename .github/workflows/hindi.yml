@@ -21,39 +21,75 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Search Hindi gaming videos
+      - name: Discover Hindi gaming videos
         env:
           YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
         run: python hindi_discover.py
 
-      - name: Verify discovery results
+      - name: Apply intelligent Hindi gaming filter
+        run: python hindi_filter.py
+
+      - name: Verify filtering results
         run: |
           python - <<'PY'
           import json
 
           with open(
-              "hindi_output/hindi_candidates.json",
+              "hindi_output/hindi_shortlist.json",
               encoding="utf-8"
           ) as f:
               data = json.load(f)
 
-          print("Search queries:", data["total_search_queries"])
-          print("Total candidates:", data["total_candidates"])
-          print("Approved candidates:", data["approved_candidates"])
+          print("==============================")
+          print("Input:", data["total_input_candidates"])
+          print("Passed:", data["passed_gaming_filter"])
+          print("Rejected:", data["rejected_candidates"])
+          print("Shortlisted:", data["shortlisted_candidates"])
+          print("Approved for clipping:", data["approved_for_clipping"])
+          print("Approved for publishing:", data["approved_for_publishing"])
 
-          assert data["approved_candidates"] == 0
+          candidates = data["candidates"]
 
-          for candidate in data["candidates"]:
+          assert len(candidates) <= 30
+          assert len(candidates) == data["shortlisted_candidates"]
+          assert data["approved_for_clipping"] == 0
+          assert data["approved_for_publishing"] == 0
+
+          ids = set()
+          channels = {}
+
+          for candidate in candidates:
+
+              video_id = candidate["video_id"]
+              channel_id = candidate["channel_id"]
+
+              assert video_id not in ids
+              ids.add(video_id)
+
+              channels[channel_id] = (
+                  channels.get(channel_id, 0) + 1
+              )
+
+              assert channels[channel_id] <= 3
+
+              language = candidate[
+                  "declared_audio_language"
+              ].lower()
+
+              assert language == "hi" or language.startswith("hi-")
+              assert candidate["youtube_license"] == "creativeCommon"
+              assert candidate["views"] >= 1000
               assert not candidate["approved_for_clipping"]
               assert not candidate["approved_for_publishing"]
 
-          print("Discovery verification passed!")
+          print("Filtering verification passed!")
+          print("==============================")
           PY
 
-      - name: Upload Hindi gaming candidates
+      - name: Upload Hindi gaming shortlist
         uses: actions/upload-artifact@v4
         with:
-          name: gyaandose-hindi-gaming-candidates
+          name: gyaandose-hindi-gaming-shortlist
           path: hindi_output/
           retention-days: 7
           if-no-files-found: error
