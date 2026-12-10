@@ -372,7 +372,7 @@ Rules:
         method="POST"
     )
 
-    with urllib.request.urlopen(
+    with urlopen_with_retry(
         request,
         timeout=90
     ) as response:
