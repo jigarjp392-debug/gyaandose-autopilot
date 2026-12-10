@@ -1,13 +1,21 @@
-
 name: GyaanDose Daily Autopilot
 
 on:
   schedule:
-    - cron: '30 6 * * *'
-    - cron: '30 11 * * *'
-    - cron: '30 15 * * *'
-
+    - cron: '30 6 * * *'   # 12:00 IST, Hindi/Hinglish
+    - cron: '30 11 * * *'  # 17:00 IST, Hindi/Hinglish
+    - cron: '30 15 * * *'  # 21:00 IST, English
   workflow_dispatch:
+    inputs:
+      mode:
+        description: No-upload check
+        type: choice
+        options:
+          - synthetic
+          - preview-hi
+          - preview-en
+        default: synthetic
+        required: true
 
 permissions:
   contents: read
@@ -18,140 +26,53 @@ concurrency:
 
 jobs:
   daily-autopilot:
+    if: github.repository == 'jigarjp392-debug/gyaandose-autopilot' && github.ref_name == github.event.repository.default_branch
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-
-    env:
-      PYTHONUNBUFFERED: "1"
-      GEMINI_MODEL: gemini-3.5-flash-lite
-      SCHEDULE: ${{ github.event.schedule }}
-
+    timeout-minutes: 45
+    permissions:
+      contents: write
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup Python
-        uses: actions/setup-python@v5
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: '3.11'
 
-      - name: Verify authorized sources
+      - name: Install video and AI dependencies
         run: |
-          python source_registry.py
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg fonts-noto-core
+          python -m pip install faster-whisper==1.1.1 google-api-python-client requests
 
-      - name: Select daily language
-        run: |
-          python - <<'PY'
-          import os
-          import json
+      - name: Run synthetic tests
+        if: github.event_name == 'workflow_dispatch' && inputs.mode == 'synthetic'
+        run: python -m unittest -v test_daily_autopilot
 
-          from pathlib import Path
-          from datetime import datetime
-          from zoneinfo import ZoneInfo
+      - name: Preview approved footage without an upload
+        if: github.event_name == 'workflow_dispatch' && inputs.mode != 'synthetic'
+        env:
+          MODE: ${{ inputs.mode }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: gemini-3.5-flash-lite
+        run: python daily_autopilot.py --preview "${MODE#preview-}"
 
-          schedule = os.environ.get(
-              "SCHEDULE", ""
-          )
+      - name: Run scheduled pipeline
+        if: github.event_name == 'schedule'
+        env:
+          SCHEDULE: ${{ github.event.schedule }}
+          ENABLE_PRIVATE_UPLOAD: ${{ vars.ENABLE_PRIVATE_UPLOAD }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: gemini-3.5-flash-lite
+          YOUTUBE_CHANNEL_ID: ${{ vars.YOUTUBE_CHANNEL_ID }}
+          YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
+          YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
+          YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
+        run: python daily_autopilot.py
 
-          if schedule == "30 15 * * *":
-              target = "English"
-          else:
-              target = "Hindi/Hinglish"
-
-          report = json.loads(
-              Path(
-                  "registry_output/source_selection.json"
-              ).read_text(encoding="utf-8")
-          )
-
-          selected = []
-
-          for source in report["selected"]:
-
-              language = str(
-                  source.get("language", "")
-              ).lower()
-
-              is_hindi = language in {
-                  "hi",
-                  "hindi",
-                  "hinglish",
-                  "hindi/hinglish"
-              }
-
-              if target == "Hindi/Hinglish":
-                  if is_hindi:
-                      selected.append(source)
-
-              elif language in {"en", "english"}:
-                  selected.append(source)
-
-          candidate = (
-              selected[0]
-              if selected
-              else None
-          )
-
-          result = {
-              "channel": "GyaanDose",
-
-              "checked_at_ist": datetime.now(
-                  ZoneInfo("Asia/Kolkata")
-              ).isoformat(),
-
-              "target_language": target,
-
-              "authorized_candidate_available": (
-                  candidate is not None
-              ),
-
-              "selected_candidate": candidate,
-
-              "source_registry_checked": True,
-
-              "production_integration_pending": True,
-
-              "automatic_upload_enabled": False,
-
-              "video_uploaded": False,
-
-              "status": (
-                  "candidate_ready_for_review"
-                  if candidate
-                  else "skipped_no_authorized_source"
-              )
-          }
-
-          output = Path("daily_output")
-          output.mkdir(exist_ok=True)
-
-          (
-              output / "daily_report.json"
-          ).write_text(
-              json.dumps(
-                  result,
-                  indent=2,
-                  ensure_ascii=False
-              ),
-              encoding="utf-8"
-          )
-
-          print("==========================")
-          print("GYAANDOSE DAILY AUTOPILOT")
-          print("==========================")
-          print("Language:", target)
-          print("Status:", result["status"])
-          print("Automatic upload: DISABLED")
-          print("==========================")
-          PY
-
-      - name: Upload daily report
-        if: always()
+      - name: Save status report
+        if: always() && (github.event_name == 'schedule' || inputs.mode != 'synthetic')
         uses: actions/upload-artifact@v4
         with:
           name: gyaandose-daily-report
-          path: |
-            daily_output/
-            registry_output/
+          path: daily_output/daily_report.json
           retention-days: 3
-          if-no-files-found: warn
+          if-no-files-found: ignore
