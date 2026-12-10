@@ -1,0 +1,59 @@
+
+name: GyaanDose Hindi Gaming Discovery
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  discover-hindi-gaming:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Search Hindi gaming videos
+        env:
+          YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
+        run: python hindi_discover.py
+
+      - name: Verify discovery results
+        run: |
+          python - <<'PY'
+          import json
+
+          with open(
+              "hindi_output/hindi_candidates.json",
+              encoding="utf-8"
+          ) as f:
+              data = json.load(f)
+
+          print("Search queries:", data["total_search_queries"])
+          print("Total candidates:", data["total_candidates"])
+          print("Approved candidates:", data["approved_candidates"])
+
+          assert data["approved_candidates"] == 0
+
+          for candidate in data["candidates"]:
+              assert not candidate["approved_for_clipping"]
+              assert not candidate["approved_for_publishing"]
+
+          print("Discovery verification passed!")
+          PY
+
+      - name: Upload Hindi gaming candidates
+        uses: actions/upload-artifact@v4
+        with:
+          name: gyaandose-hindi-gaming-candidates
+          path: hindi_output/
+          retention-days: 7
+          if-no-files-found: error
