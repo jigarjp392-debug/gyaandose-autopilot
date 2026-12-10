@@ -3,6 +3,8 @@ import json
 import subprocess
 from pathlib import Path
 
+from effects import detect_effects, build_zoom_expression
+
 SOURCE = Path("download_output/source_video.webm")
 HIGHLIGHTS = Path("highlight_output/highlights.json")
 OUTPUT = Path("shorts_output")
@@ -48,6 +50,7 @@ def create_subtitles(clip):
         text = clean_word(word["word"])
 
         if text and b > a:
+
             words.append({
                 "start": a,
                 "end": b,
@@ -93,8 +96,22 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 
             text = " ".join(parts)
 
-            a = ass_time(current["start"])
-            b = ass_time(current["end"])
+            a = current["start"]
+            b = current["end"]
+
+            next_index = offset + i + 1
+
+            if next_index < len(words):
+
+                next_start = words[next_index]["start"]
+
+                b = max(
+                    b,
+                    min(next_start, b + 0.25)
+                )
+
+            a = ass_time(a)
+            b = ass_time(min(duration, b))
 
             if a == b:
                 continue
@@ -118,20 +135,56 @@ def render_short(clip):
 
     subtitles = create_subtitles(clip)
 
-    destination = OUTPUT / "gaming_short_01.mp4"
+    effects = detect_effects(clip)
+
+    zoom_expression = build_zoom_expression(
+        effects
+    )
+
+    # FFmpeg zoompan uses output frame time.
+    zoom_expression = zoom_expression.replace(
+        "t", "ot"
+    ).replace("beotween", "between")
+
+    # Save effect timing for verification.
+    effect_data = {
+        "clip_start": clip["start"],
+        "duration": clip["duration"],
+        "total_effects": len(effects),
+        "effects": effects,
+        "approved_for_publishing": False
+    }
+
+    (OUTPUT / "effects.json").write_text(
+        json.dumps(
+            effect_data,
+            indent=2,
+            ensure_ascii=False
+        ),
+        encoding="utf-8"
+    )
+
+    destination = (
+        OUTPUT / "gaming_short_01.mp4"
+    )
 
     filters = (
-        "[0:v]split=2[bg][fg];"
+        "[0:v]fps=30,split=2[bg][fg];"
+
         "[bg]scale=360:640:"
         "force_original_aspect_ratio=increase,"
         "crop=360:640,"
         "boxblur=15:2,"
         "scale=1080:1920,"
         "setsar=1[background];"
-        "[fg]scale=1080:1920:"
-        "force_original_aspect_ratio=decrease:"
-        "force_divisible_by=2,"
+
+        "[fg]scale=2160:1216,"
+        f"zoompan=z='{zoom_expression}':"
+        "x='iw/2-iw/zoom/2':"
+        "y='ih/2-ih/zoom/2':"
+        "d=1:s=1080x608:fps=30,"
         "setsar=1[foreground];"
+
         "[background][foreground]"
         "overlay=(W-w)/2:(H-h)/2,"
         f"ass={subtitles.as_posix()},"
@@ -158,16 +211,27 @@ def render_short(clip):
         str(destination)
     ]
 
+    print("Automatic zoom effects:", len(effects))
+
+    for effect in effects:
+
+        print(
+            "Reaction:", effect["trigger"],
+            "Time:", effect["start"],
+            "Zoom:", effect["zoom"]
+        )
+
     subprocess.run(command, check=True)
 
     print("Short created:", destination)
 
-    return destination
+    return destination, effects
 
 
 def main():
 
     if not SOURCE.exists():
+
         raise FileNotFoundError(
             "Original gaming video not found."
         )
@@ -183,6 +247,7 @@ def main():
     ]
 
     if not candidates:
+
         raise RuntimeError(
             "No suitable test highlights found."
         )
@@ -197,7 +262,7 @@ def main():
     print("End:", clip["end"])
     print("Score:", clip["score"])
 
-    video = render_short(clip)
+    video, effects = render_short(clip)
 
     metadata = {
         "video": str(video),
@@ -209,6 +274,9 @@ def main():
         "resolution": "1080x1920",
         "original_audio": True,
         "dynamic_subtitles": True,
+        "automatic_zoom": bool(effects),
+        "total_zoom_effects": len(effects),
+        "effects": effects,
         "approved_for_testing": True,
         "approved_for_publishing": False,
         "human_review_required": True
@@ -224,7 +292,8 @@ def main():
     )
 
     print("==============================")
-    print("GyaanDose test Short completed!")
+    print("Enhanced gaming Short completed!")
+    print("Zoom effects:", len(effects))
     print("==============================")
 
 
