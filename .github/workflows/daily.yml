@@ -71,3 +71,35 @@ jobs:
           path: daily_output/daily_report.json
           retention-days: 3
           if-no-files-found: ignore
+
+      - name: Show result on the run page
+        if: always() && (github.event_name == 'schedule' || inputs.mode != 'synthetic')
+        shell: bash
+        run: |
+          if [[ ! -f daily_output/daily_report.json ]]; then
+            echo 'The workflow ended before producing a Shorts report.' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          python - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import json
+          import re
+          from pathlib import Path
+
+          report = json.loads(Path("daily_output/daily_report.json").read_text())
+          messages = {
+              "uploaded_public": "YouTube confirmed public visibility.",
+              "uploaded_private": "YouTube confirmed private visibility.",
+              "skipped_no_approved_footage": "No eligible, unused footage was available.",
+              "skipped_content_screen": "The content check did not clear a Short for publication.",
+              "skipped_no_eligible_highlight": "No eligible highlight was produced.",
+              "skipped_run_already_reserved": "This run already has an upload reservation.",
+              "upload_outcome_unconfirmed": "The upload could not be confirmed. Its reservation prevents a duplicate.",
+              "preview_ready": "The preview was rendered successfully.",
+              "failed_before_upload": "The workflow failed before confirming an upload.",
+          }
+          print("## GyaanDose Shorts")
+          print(messages.get(report.get("status"), "See the job logs for the outcome."))
+          link = report.get("video_url", "")
+          if re.fullmatch(r"https://youtube\.com/shorts/[A-Za-z0-9_-]{11}", link):
+              print(f"\n[Watch the Short]({link})")
+          PY
