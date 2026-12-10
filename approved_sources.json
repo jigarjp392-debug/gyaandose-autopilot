@@ -1,0 +1,14 @@
+
+{
+  "configuration_version": 1,
+  "channel": "GyaanDose",
+  "purpose": "Automatic gaming speech screening",
+  "target_languages": [
+    "hi",
+    "en"
+  ],
+  "maximum_batch_size": 5,
+  "require_permission_review": true,
+  "automatic_publishing": false,
+  "sources": []
+}
