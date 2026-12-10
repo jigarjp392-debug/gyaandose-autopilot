@@ -29,7 +29,12 @@ jobs:
       - name: Install Whisper AI
         run: |
           python -m pip install --upgrade pip
-          pip install faster-whisper==1.1.1
+          python -m pip install requests
+          python -m pip install faster-whisper==1.1.1
+
+      - name: Verify Whisper installation
+        run: |
+          python -c "import requests; from faster_whisper import WhisperModel; print('Whisper installation successful')"
 
       - name: Download original gaming video
         run: python commons_download.py
