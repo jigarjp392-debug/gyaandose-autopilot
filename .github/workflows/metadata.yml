@@ -1,0 +1,364 @@
+
+name: GyaanDose Automatic AI Metadata
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  metadata-generation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+
+      - name: Install AI speech dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install requests faster-whisper==1.1.1
+
+      - name: Verify Python files
+        run: |
+          python -m py_compile metadata_generator.py
+          python -m py_compile commons_download.py
+          python -m py_compile transcribe.py
+          python -m py_compile highlight.py
+
+      - name: Download verified test footage
+        run: python -u commons_download.py
+
+      - name: Generate gaming transcript
+        run: python -u transcribe.py
+
+      - name: Detect gaming highlights
+        run: python -u highlight.py
+
+      - name: Prepare highlight metadata input
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          path = Path(
+              "highlight_output/highlights.json"
+          )
+
+          report = json.loads(
+              path.read_text(encoding="utf-8")
+          )
+
+          clips = []
+
+          for key in [
+              "selected_highlights",
+              "highlights",
+              "selected_clips",
+              "selected"
+          ]:
+
+              value = report.get(key)
+
+              if isinstance(value, list) and value:
+
+                  clips = value
+                  break
+
+          if not clips and isinstance(report, list):
+
+              clips = report
+
+          assert clips, "No selected highlights found"
+
+          clip = max(
+              clips,
+              key=lambda item: float(
+                  item.get("score", 0)
+              )
+          )
+
+          start = float(clip["start"])
+          end = float(clip["end"])
+
+          duration = end - start
+
+          assert 20 <= duration <= 45
+
+          transcript = json.loads(
+              Path(
+                  "transcription_output/transcript.json"
+              ).read_text(encoding="utf-8")
+          )
+
+          output = Path("shorts_output")
+
+          output.mkdir(exist_ok=True)
+
+          metadata = {
+              "language": transcript.get(
+                  "language", "en"
+              ),
+              "source_start": start,
+              "source_end": end,
+              "duration": duration,
+              "cuts": [],
+              "metadata_test_only": True,
+              "approved_for_testing": True,
+              "approved_for_publishing": False
+          }
+
+          (
+              output / "short_metadata.json"
+          ).write_text(
+              json.dumps(metadata, indent=2),
+              encoding="utf-8"
+          )
+
+          print("Highlight start:", start)
+          print("Highlight end:", end)
+          print("Duration:", duration)
+          print("Language:", metadata["language"])
+          PY
+
+      - name: Generate AI gaming metadata
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: gemini-2.5-flash
+        run: |
+          python -u metadata_generator.py
+
+          mkdir -p metadata_test_output/ai
+
+          cp metadata_output/youtube_metadata.json \
+            metadata_test_output/ai/
+
+          cp metadata_output/youtube_metadata.txt \
+            metadata_test_output/ai/
+
+      - name: Test offline metadata fallback
+        env:
+          GEMINI_API_KEY: ""
+        run: |
+          python -u metadata_generator.py
+
+          mkdir -p metadata_test_output/fallback
+
+          cp metadata_output/youtube_metadata.json \
+            metadata_test_output/fallback/
+
+          cp metadata_output/youtube_metadata.txt \
+            metadata_test_output/fallback/
+
+      - name: Verify metadata and publishing safety
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          from datetime import datetime, timezone
+
+          output = Path("metadata_test_output")
+
+          results = []
+
+          for name in ["ai", "fallback"]:
+
+              path = (
+                  output / name /
+                  "youtube_metadata.json"
+              )
+
+              assert path.exists()
+
+              report = json.loads(
+                  path.read_text(encoding="utf-8")
+              )
+
+              title = report["title"]
+              description = report["description"]
+              hashtags = report["hashtags"]
+              tags = report["tags"]
+
+              assert title.strip()
+
+              assert len(title) <= 85
+
+              assert description.strip()
+
+              assert len(description) <= 5000
+
+              assert 3 <= len(hashtags) <= 6
+
+              assert "#Shorts" in hashtags
+
+              assert all(
+                  tag.startswith("#")
+                  for tag in hashtags
+              )
+
+              assert len({
+                  tag.casefold()
+                  for tag in hashtags
+              }) == len(hashtags)
+
+              assert 4 <= len(tags) <= 12
+
+              assert len(", ".join(tags)) <= 450
+
+              assert report["game"] == (
+                  "Fantastic Contraption"
+              )
+
+              assert report["language"] == "English"
+
+              assert report["highlight_transcript"].strip()
+
+              assert report[
+                  "attribution_fields_complete"
+              ] is True
+
+              assert report["source_author"] in description
+
+              assert report["source_page"] in description
+
+              assert report[
+                  "source_license_url"
+              ] in description
+
+              assert "Changes:" in description
+
+              assert report["metadata_generated"] is True
+
+              assert report["metadata_is_draft"] is True
+
+              assert report[
+                  "factual_accuracy_review_required"
+              ] is True
+
+              assert report[
+                  "human_review_required"
+              ] is True
+
+              assert report[
+                  "approved_for_publishing"
+              ] is False
+
+              assert report[
+                  "automatic_upload_enabled"
+              ] is False
+
+              if name == "fallback":
+
+                  assert report["generation_method"] == (
+                      "Offline fallback"
+                  )
+
+              result = {
+                  "test": name,
+                  "passed": True,
+                  "generation_method":
+                      report["generation_method"],
+                  "fallback_reason":
+                      report["fallback_reason"],
+                  "title": title,
+                  "title_length": len(title),
+                  "description_length":
+                      len(description),
+                  "hashtag_count": len(hashtags),
+                  "tag_count": len(tags),
+                  "attribution_complete": True,
+                  "approved_for_publishing": False
+              }
+
+              results.append(result)
+
+              print("==============================")
+              print("Test:", name)
+              print("Method:", report["generation_method"])
+              print("Title:", title)
+              print("Hashtags:", " ".join(hashtags))
+              print("Attribution: COMPLETE")
+              print("Publishing: DISABLED")
+
+          gemini_passed = (
+              results[0]["generation_method"]
+              == "Gemini AI"
+          )
+
+          summary = {
+              "generated_at": datetime.now(
+                  timezone.utc
+              ).isoformat(),
+              "total_tests": 2,
+              "passed_tests": len(results),
+              "gemini_ai_generation_passed":
+                  gemini_passed,
+              "offline_fallback_passed": True,
+              "attribution_validation_passed": True,
+              "publishing_safety_passed": True,
+              "hindi_metadata_tested": False,
+              "hinglish_metadata_tested": False,
+              "factual_accuracy_review_required": True,
+              "approved_for_publishing": 0,
+              "results": results
+          }
+
+          (
+              output / "metadata_test_summary.json"
+          ).write_text(
+              json.dumps(
+                  summary,
+                  indent=2,
+                  ensure_ascii=False
+              ),
+              encoding="utf-8"
+          )
+
+          if not gemini_passed:
+
+              print(
+                  "::warning::Gemini AI unavailable. "
+                  "Offline fallback generated metadata."
+              )
+
+          print("==============================")
+          print("METADATA VALIDATION COMPLETE")
+          print("Gemini AI:", gemini_passed)
+          print("Offline fallback: PASSED")
+          print("Attribution: PASSED")
+          print("Publishing safety: PASSED")
+          print("Approved for publishing: 0")
+          PY
+
+      - name: Verify existing files unchanged
+        run: |
+          git diff --exit-code -- \
+            metadata_generator.py \
+            smart_editor.py \
+            shorts_editor.py \
+            approved_sources.json
+
+      - name: Upload metadata test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gyaandose-ai-metadata-test
+          path: |
+            metadata_test_output/
+            highlight_output/highlights.json
+            transcription_output/transcript.json
+            download_output/source_metadata.json
+          retention-days: 7
+          if-no-files-found: warn
