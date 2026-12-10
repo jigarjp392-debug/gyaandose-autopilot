@@ -23,6 +23,7 @@ ROOT = Path(__file__).resolve().parent
 STATE_BRANCH = "gyaandose-upload-state"
 STATE_PATH = "source_history.json"
 MAX_BYTES = 100 * 1024 * 1024
+SCHEDULED_GAME = "grand-theft-auto-vi"
 SLOTS = {"30 6 * * *", "30 11 * * *", "30 15 * * *"}
 SAFE_MEDIA_ENV = ("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "SYSTEMROOT", "HF_HOME")
 
@@ -121,6 +122,7 @@ def approved_sources(config, history, language, preview, visibility="private"):
     ):
         raise PipelineError("Approved source registry is malformed.")
 
+    required_game = config.get("required_game")
     sources = [
         source for source in config["sources"]
         if isinstance(source, dict)
@@ -131,6 +133,10 @@ def approved_sources(config, history, language, preview, visibility="private"):
             )
         )
         and (language != "curated" or curated_short.clip_details(source) is not None)
+        and (
+            required_game is None
+            or (curated_short.clip_details(source) or {}).get("game") == required_game
+        )
         and type(source.get("size_bytes")) is int
         and 0 < source["size_bytes"] <= MAX_BYTES
     ]
@@ -384,6 +390,8 @@ def main():
     report = {"language": language, "status": "failed_before_upload"}
     try:
         config = read_json(ROOT / "approved_sources.json")
+        if args.preview is None:
+            config["required_game"] = SCHEDULED_GAME
         # A disabled scheduled run still validates and uses the approved registry
         # but creates no upload reservation and never calls YouTube.
         public_enabled = os.environ.get("ENABLE_PUBLIC_UPLOAD") == "true"
