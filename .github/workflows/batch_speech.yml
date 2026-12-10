@@ -1,0 +1,252 @@
+
+name: GyaanDose Automatic Batch Speech Detection
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  batch-speech-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+
+      - name: Install Whisper AI
+        run: |
+          python -m pip install --upgrade pip
+          pip install requests faster-whisper==1.1.1
+
+      - name: Verify required files
+        run: |
+          python -m py_compile batch_speech.py
+          python -m py_compile commons_download.py
+          python -m json.tool approved_sources.json > /dev/null
+          ffmpeg -version
+          ffprobe -version
+
+      - name: Test unapproved source protection
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          import batch_speech
+
+          candidate = {
+              "title": "Unapproved test video",
+              "download_url": "https://archive.org/download/test/test.mp4",
+              "source_page": "https://archive.org/details/test",
+              "license": "CC BY",
+              "size_bytes": 1000,
+              "sha1": "a" * 40,
+              "priority_score": 100,
+              "hindi_metadata_detected": True
+          }
+
+          assert batch_speech.select_candidates(
+              [candidate], []
+          ) == []
+
+          incomplete_approval = {
+              "download_url": candidate["download_url"],
+              "sha1": candidate["sha1"],
+              "approved_for_testing": True,
+              "permission_reviewed": False
+          }
+
+          assert batch_speech.select_candidates(
+              [candidate], [incomplete_approval]
+          ) == []
+
+          approvals = json.loads(
+              Path("approved_sources.json").read_text(
+                  encoding="utf-8"
+              )
+          )
+
+          assert approvals["automatic_publishing"] is False
+
+          Path("gaming_source_output").mkdir(
+              exist_ok=True
+          )
+
+          Path(
+              "gaming_source_output/gaming_source_candidates.json"
+          ).write_text(
+              json.dumps({"candidates": [candidate]}),
+              encoding="utf-8"
+          )
+
+          print("Unapproved source protection passed!")
+          PY
+
+      - name: Run batch safety test
+        run: |
+          python batch_speech.py
+
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          path = Path("speech_output/speech_report.json")
+
+          report = json.loads(
+              path.read_text(encoding="utf-8")
+          )
+
+          assert report["selected_candidates"] == 0
+          assert report["analyzed_candidates"] == 0
+          assert report["approved_for_publishing"] == 0
+
+          path.rename(
+              "speech_output/safety_test_report.json"
+          )
+
+          print("Safety test passed!")
+          PY
+
+      - name: Download previously tested control video
+        run: python commons_download.py
+
+      - name: Run English speech control test
+        run: |
+          python -u - <<'PY'
+          import json
+          from pathlib import Path
+          from datetime import datetime, timezone
+
+          import batch_speech
+          from faster_whisper import WhisperModel
+
+          candidate = {
+              "title": "Fantastic Contraption - Gord's Lobster",
+              "author": "Sarah Northway",
+              "source_page": "https://commons.wikimedia.org/wiki/File:Fantastic_Contraption_-_Gord%27s_Lobster.webm",
+              "download_url": "https://upload.wikimedia.org/wikipedia/commons/1/14/Fantastic_Contraption_-_Gord%27s_Lobster.webm",
+              "license": "CC BY-SA",
+              "license_url": "https://creativecommons.org/licenses/by-sa/3.0/",
+              "size_bytes": 23493531,
+              "sha1": "29760cdc07325d7740094b9f512949f8adcd7afe"
+          }
+
+          source = Path(
+              "download_output/source_video.webm"
+          )
+
+          metadata = json.loads(
+              Path(
+                  "download_output/source_metadata.json"
+              ).read_text(encoding="utf-8")
+          )
+
+          assert source.exists()
+          assert metadata["download_verified"] is True
+          assert metadata["approved_for_testing"] is True
+          assert metadata["approved_for_publishing"] is False
+
+          # Reuse the verified local control video.
+          # Do not download it a second time.
+          def reuse_control(candidate, destination):
+              import hashlib
+              import shutil
+
+              size = source.stat().st_size
+              checksum = hashlib.sha1()
+
+              with source.open("rb") as file:
+                  while True:
+                      chunk = file.read(1024 * 1024)
+                      if not chunk:
+                          break
+                      checksum.update(chunk)
+
+              assert size == candidate["size_bytes"]
+              assert checksum.hexdigest() == candidate["sha1"]
+
+              shutil.copyfile(source, destination)
+
+              return size
+
+          batch_speech.download_video = reuse_control
+
+          print("Loading multilingual Whisper model")
+
+          model = WhisperModel(
+              "small",
+              device="cpu",
+              compute_type="int8"
+          )
+
+          result = batch_speech.process_candidate(
+              model, candidate
+          )
+
+          report = {
+              "generated_at": datetime.now(
+                  timezone.utc
+              ).isoformat(),
+              "test_type": "English control video",
+              "expected_language": "en",
+              "test_only": True,
+              "approved_for_publishing": 0,
+              "result": result
+          }
+
+          Path(
+              "speech_output/control_test_report.json"
+          ).write_text(
+              json.dumps(
+                  report,
+                  indent=2,
+                  ensure_ascii=False
+              ),
+              encoding="utf-8"
+          )
+
+          print("==============================")
+          print("Control test status:", result["status"])
+          print("Classification:", result["classification"])
+          print("Samples:", len(result["samples"]))
+          print("Approved for publishing: 0")
+          print("==============================")
+
+          assert result["status"] == "completed"
+          assert result["download_verified"] is True
+          assert result["approved_for_publishing"] is False
+
+          english_detected = any(
+              sample["detected_language"] == "en"
+              and sample["speech_detected"]
+              and sample["language_probability"] >= 0.70
+              for sample in result["samples"]
+          )
+
+          assert english_detected, (
+              "Expected English speech was not detected"
+          )
+
+          print("English speech control test passed!")
+          PY
+
+      - name: Upload speech test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gyaandose-batch-speech-test
+          path: speech_output/
+          retention-days: 7
+          if-no-files-found: warn
