@@ -1,0 +1,453 @@
+
+name: GyaanDose Automatic Gaming Source Selection
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  source-selection-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Verify source selection engine
+        run: |
+          python -m py_compile source_selector.py
+          python -m json.tool approved_sources.json > /dev/null
+
+      - name: Test automatic source selection
+        run: |
+          python -u - <<'PY'
+          import json
+          import hashlib
+          from pathlib import Path
+
+          import source_selector as selector
+
+          ROOT = Path("selection_test_output")
+          ROOT.mkdir(exist_ok=True)
+
+          candidates = []
+          speech_results = []
+          test_approvals = []
+
+          def create_candidate(
+              number,
+              language,
+              confidence,
+              priority,
+              approved=True,
+              license_name="CC BY",
+              speech_detected=True
+          ):
+
+              checksum = hashlib.sha1(
+                  str(number).encode()
+              ).hexdigest()
+
+              page = (
+                  "https://example.invalid/source/"
+                  + str(number)
+              )
+
+              url = page + "/video.mp4"
+
+              candidate = {
+                  "title": f"Synthetic gaming test {number}",
+                  "author": "Synthetic test author",
+                  "platform": "Test only",
+                  "source_page": page,
+                  "download_url": url,
+                  "sha1": checksum,
+                  "size_bytes": 1000000,
+                  "license": license_name,
+                  "license_url": (
+                      "https://creativecommons.org/licenses/by/4.0/"
+                  ),
+                  "priority_score": priority,
+                  "attribution_draft": "Synthetic test only"
+              }
+
+              if language == "hi":
+
+                  classification = "Likely Hindi"
+
+                  transcript = (
+                      "अरे भाई क्या शानदार क्लच "
+                      "कमाल मजेदार कमबैक"
+                  )
+
+              else:
+
+                  classification = "Likely English"
+
+                  transcript = (
+                      "Oh my god amazing clutch "
+                      "crazy comeback wow"
+                  )
+
+              result = {
+                  "title": candidate["title"],
+                  "source_page": page,
+                  "download_url": url,
+                  "license": license_name,
+                  "downloaded_bytes": 1000000,
+                  "duration": 120,
+                  "download_verified": True,
+                  "status": "completed",
+                  "classification": classification,
+                  "samples": [
+                      {
+                          "detected_language": language,
+                          "language_probability": confidence,
+                          "speech_detected": speech_detected,
+                          "speech_seconds": (
+                              45 if speech_detected else 0
+                          ),
+                          "sample_duration": 60,
+                          "hindi_script_detected": (
+                              language == "hi"
+                          ),
+                          "transcript_preview": transcript
+                      }
+                  ]
+              }
+
+              candidates.append(candidate)
+              speech_results.append(result)
+
+              if approved:
+
+                  test_approvals.append({
+                      "download_url": url,
+                      "sha1": checksum,
+                      "approved_for_testing": True,
+                      "permission_reviewed": True,
+                      "permission_evidence": (
+                          "Synthetic test fixture only. "
+                          "Not actual source permission."
+                      )
+                  })
+
+              return candidate, result
+
+          # Three Hindi candidates.
+          create_candidate(1, "hi", 0.96, 90)
+          create_candidate(2, "hi", 0.93, 80)
+          create_candidate(3, "hi", 0.85, 50)
+
+          # Two English candidates.
+          create_candidate(4, "en", 0.99, 95)
+          create_candidate(5, "en", 0.90, 60)
+
+          # Unapproved candidate.
+          create_candidate(
+              6, "hi", 0.99, 100,
+              approved=False
+          )
+
+          # Unsupported license.
+          create_candidate(
+              7, "hi", 0.99, 100,
+              license_name="CC BY-NC"
+          )
+
+          # Insufficient language confidence.
+          create_candidate(
+              8, "hi", 0.40, 100
+          )
+
+          # No speech.
+          create_candidate(
+              9, "en", 0.99, 100,
+              speech_detected=False
+          )
+
+          # Duplicate candidate.
+          candidates.append(
+              dict(candidates[0])
+          )
+
+          # Additional Hinglish classification test.
+          mixed_result = dict(speech_results[0])
+
+          mixed_result["classification"] = (
+              "Possible Hindi-English mixed speech"
+          )
+
+          assert selector.get_language_group(
+              mixed_result
+          ) == "Hindi/Hinglish"
+
+          print("Hinglish language grouping passed")
+
+          # Save isolated synthetic inputs.
+          selector.CANDIDATES = ROOT / "candidates.json"
+          selector.SPEECH_REPORT = ROOT / "speech.json"
+          selector.APPROVALS = ROOT / "test_approvals.json"
+          selector.OUTPUT = ROOT
+
+          selector.CANDIDATES.write_text(
+              json.dumps(
+                  {"candidates": candidates},
+                  ensure_ascii=False
+              ),
+              encoding="utf-8"
+          )
+
+          selector.SPEECH_REPORT.write_text(
+              json.dumps(
+                  {"results": speech_results},
+                  ensure_ascii=False
+              ),
+              encoding="utf-8"
+          )
+
+          # TEST 1: Successful daily selection.
+          selector.APPROVALS.write_text(
+              json.dumps({
+                  "automatic_publishing": False,
+                  "sources": test_approvals
+              }),
+              encoding="utf-8"
+          )
+
+          selector.main()
+
+          report_path = ROOT / "daily_selection.json"
+
+          report = json.loads(
+              report_path.read_text(encoding="utf-8")
+          )
+
+          assert report["total_input_candidates"] == 10
+          assert report["eligible_candidates"] == 5
+          assert report["rejected_candidates"] == 5
+
+          assert report["selected_hindi_hinglish"] == 2
+          assert report["selected_english"] == 1
+          assert report["total_selected"] == 3
+          assert report["daily_target_met"] is True
+
+          assert report["unfilled_hindi_slots"] == 0
+          assert report["unfilled_english_slots"] == 0
+
+          selected = report["selected_sources"]
+
+          assert [item["title"] for item in selected] == [
+              "Synthetic gaming test 1",
+              "Synthetic gaming test 2",
+              "Synthetic gaming test 4"
+          ]
+
+          assert len({
+              item["sha1"] for item in selected
+          }) == 3
+
+          assert len({
+              item["source_page"] for item in selected
+          }) == 3
+
+          reasons = report["rejection_reasons"]
+
+          for reason in [
+              "Source approval missing",
+              "Unsupported license",
+              "Insufficient confident speech",
+              "Duplicate source URL"
+          ]:
+
+              assert reasons.get(reason, 0) > 0
+
+          assert report["approved_for_publishing"] == 0
+          assert report["approved_for_clipping"] == 0
+
+          assert all(
+              item["approved_for_publishing"] is False
+              and item["approved_for_clipping"] is False
+              for item in selected
+          )
+
+          report["synthetic_test_only"] = True
+
+          (ROOT / "positive_selection_test.json").write_text(
+              json.dumps(
+                  report,
+                  indent=2,
+                  ensure_ascii=False
+              ),
+              encoding="utf-8"
+          )
+
+          print("Positive daily selection test passed")
+
+          # TEST 2: Empty approval protection.
+          selector.APPROVALS.write_text(
+              json.dumps({
+                  "automatic_publishing": False,
+                  "sources": []
+              }),
+              encoding="utf-8"
+          )
+
+          selector.main()
+
+          empty_report = json.loads(
+              report_path.read_text(encoding="utf-8")
+          )
+
+          assert empty_report["eligible_candidates"] == 0
+          assert empty_report["total_selected"] == 0
+          assert empty_report["daily_target_met"] is False
+          assert empty_report["unfilled_hindi_slots"] == 2
+          assert empty_report["unfilled_english_slots"] == 1
+          assert empty_report["approved_for_publishing"] == 0
+
+          empty_report["synthetic_test_only"] = True
+
+          (ROOT / "empty_approval_test.json").write_text(
+              json.dumps(
+                  empty_report,
+                  indent=2,
+                  ensure_ascii=False
+              ),
+              encoding="utf-8"
+          )
+
+          print("Empty approval protection passed")
+
+          # TEST 3: Hindi shortage protection.
+          english_approvals = [
+              approval
+              for approval in test_approvals
+              if approval["download_url"] in {
+                  candidates[3]["download_url"],
+                  candidates[4]["download_url"]
+              }
+          ]
+
+          selector.APPROVALS.write_text(
+              json.dumps({
+                  "automatic_publishing": False,
+                  "sources": english_approvals
+              }),
+              encoding="utf-8"
+          )
+
+          selector.main()
+
+          shortage = json.loads(
+              report_path.read_text(encoding="utf-8")
+          )
+
+          assert shortage["selected_hindi_hinglish"] == 0
+          assert shortage["selected_english"] == 1
+          assert shortage["total_selected"] == 1
+          assert shortage["unfilled_hindi_slots"] == 2
+          assert shortage["daily_target_met"] is False
+
+          shortage["synthetic_test_only"] = True
+
+          (ROOT / "language_shortage_test.json").write_text(
+              json.dumps(
+                  shortage,
+                  indent=2,
+                  ensure_ascii=False
+              ),
+              encoding="utf-8"
+          )
+
+          print("Language shortage protection passed")
+
+          # TEST 4: Publishing safety.
+          selector.APPROVALS.write_text(
+              json.dumps({
+                  "automatic_publishing": True,
+                  "sources": test_approvals
+              }),
+              encoding="utf-8"
+          )
+
+          blocked = False
+
+          try:
+              selector.main()
+
+          except RuntimeError as error:
+              blocked = (
+                  "Automatic publishing must remain disabled"
+                  in str(error)
+              )
+
+          assert blocked
+
+          print("Publishing safety test passed")
+
+          # Confirm production configuration is unchanged.
+          production = json.loads(
+              Path("approved_sources.json").read_text(
+                  encoding="utf-8"
+              )
+          )
+
+          assert production["automatic_publishing"] is False
+
+          summary = {
+              "test_only": True,
+              "total_tests": 5,
+              "passed_tests": 5,
+              "failed_tests": 0,
+              "hinglish_grouping_passed": True,
+              "daily_selection_passed": True,
+              "empty_approval_protection_passed": True,
+              "language_shortage_protection_passed": True,
+              "publishing_safety_passed": True,
+              "production_approved_sources": len(
+                  production.get("sources", [])
+              ),
+              "synthetic_hindi_selected": 2,
+              "synthetic_english_selected": 1,
+              "real_videos_downloaded": 0,
+              "approved_for_publishing": 0
+          }
+
+          (ROOT / "selection_test_summary.json").write_text(
+              json.dumps(summary, indent=2),
+              encoding="utf-8"
+          )
+
+          print("==============================")
+          print("ALL SOURCE SELECTION TESTS PASSED")
+          print("Tests passed: 5/5")
+          print("Synthetic Hindi selected: 2")
+          print("Synthetic English selected: 1")
+          print("Real videos downloaded: 0")
+          print("Approved for publishing: 0")
+          print("==============================")
+          PY
+
+      - name: Confirm production configuration unchanged
+        run: |
+          git diff --exit-code -- approved_sources.json
+
+      - name: Upload source selection test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gyaandose-source-selection-test
+          path: |
+            selection_test_output/*_test.json
+            selection_test_output/selection_test_summary.json
+          retention-days: 7
+          if-no-files-found: warn
