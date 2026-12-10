@@ -10,7 +10,7 @@ permissions:
 jobs:
   create-gaming-short:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 45
 
     steps:
       - name: Checkout repository
@@ -42,16 +42,16 @@ jobs:
       - name: Download original gaming video
         run: python commons_download.py
 
-      - name: Recognize original streamer speech
+      - name: Recognize streamer speech
         run: python transcribe.py
 
       - name: Detect exciting gaming highlights
         run: python highlight.py
 
-      - name: Render vertical gaming Short
-        run: python shorts_editor.py
+      - name: Apply smart cuts and automatic zoom
+        run: python smart_editor.py
 
-      - name: Verify rendered video
+      - name: Verify final video
         run: |
           ffprobe -v error \
             -show_format \
@@ -60,13 +60,18 @@ jobs:
             shorts_output/gaming_short_01.mp4 \
             > shorts_output/video_info.json
 
-      - name: Upload completed gaming Short
+      - name: Verify smart editing report
+        run: |
+          python -c "import json; d=json.load(open('shorts_output/smart_cuts.json')); print(json.dumps(d,indent=2)); assert 20 <= d['duration'] <= 45; assert not d['approved_for_publishing']"
+
+      - name: Upload smart gaming Short
         uses: actions/upload-artifact@v4
         with:
-          name: gyaandose-first-gaming-short
+          name: gyaandose-smart-gaming-short
           path: |
             shorts_output/
             highlight_output/highlights.json
+            transcription_output/transcript.json
             download_output/source_metadata.json
             download_output/attribution.txt
           retention-days: 7
