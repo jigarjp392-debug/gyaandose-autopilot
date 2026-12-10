@@ -1,0 +1,89 @@
+
+name: GyaanDose Authorized Source Registry
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gyaandose-source-registry
+  cancel-in-progress: false
+
+jobs:
+  validate-sources:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Verify source registry
+        run: |
+          python -m py_compile source_registry.py
+          python source_registry.py --self-test
+
+      - name: Verify selection safety
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          report = json.loads(
+              Path(
+                  "registry_output/source_selection.json"
+              ).read_text(encoding="utf-8")
+          )
+
+          assert report[
+              "duplicate_checks_enabled"
+          ] is True
+
+          assert report[
+              "automatic_publishing"
+          ] is False
+
+          assert report["selected_sources"] <= 3
+
+          assert report[
+              "hindi_hinglish_selected"
+          ] <= 2
+
+          assert report["english_selected"] <= 1
+
+          for source in report["selected"]:
+
+              assert source[
+                  "approved_for_publishing"
+              ] is False
+
+              assert source[
+                  "rights_verified"
+              ] is True
+
+              assert source[
+                  "permission_reviewed"
+              ] is True
+
+          print("Source registry validation passed")
+          print("Selected:", report["selected_sources"])
+          print("Publishing disabled")
+          PY
+
+      - name: Upload registry report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gyaandose-source-registry
+          path: |
+            registry_output/
+            source_history.json
+          retention-days: 7
+          if-no-files-found: warn
