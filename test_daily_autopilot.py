@@ -14,6 +14,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
+import content_screen
 import curated_short
 import daily_autopilot as daily
 import youtube_upload as youtube
@@ -117,6 +118,101 @@ class DailyTests(unittest.TestCase):
         for url in ["http://archive.org/test", "https://archive.org.evil.invalid/test"]:
             with self.assertRaises(daily.PipelineError):
                 daily.SourceRedirect().redirect_request(request, None, 302, "", {}, url)
+
+    def public_source(self):
+        source = approval()
+        source["clip"] = {
+            "kind": "gaming", "english_title": "That Turn Was Too Close",
+            "start_seconds": 3, "end_seconds": 15,
+        }
+        source["approved_for_public_upload"] = True
+        source["public_content_review"] = {
+            "source_sha1": source["sha1"], "clip": dict(source["clip"]),
+            "nudity": False, "violence": False, "uncertain": False,
+        }
+        return source
+
+    def test_public_queue_requires_current_full_clip_review(self):
+        source = self.public_source()
+        history = {"version": 1, "records": []}
+        candidates = daily.approved_sources(configuration([source]), history, "curated", False, "public")
+        self.assertEqual([candidate["source_page"] for candidate in candidates], [source["source_page"]])
+        source["clip"]["end_seconds"] += 1
+        self.assertEqual(
+            daily.approved_sources(configuration([source]), history, "curated", False, "public"),
+            [],
+        )
+        self.assertEqual(len(daily.approved_sources(
+            configuration([source]), history, "curated", False, "private"
+        )), 1)
+
+    def test_public_screen_blocks_unsafe_inconclusive_and_failed_results(self):
+        video = self.root / "fixture.mp4"
+        video.write_bytes(b"synthetic")
+        clear = {"nudity": False, "violence": False, "uncertain": False}
+        with patch.dict(os.environ, {"GEMINI_API_KEY": "fixture"}), patch.object(
+            content_screen.requests, "post"
+        ) as post:
+            response = post.return_value
+            response.status_code = 200
+            for verdict, expected in [
+                (clear, True),
+                (dict(clear, nudity=True), False),
+                (dict(clear, violence=True), False),
+                (dict(clear, uncertain=True), False),
+                (dict(clear, violence=0), False),
+                ({"nudity": False, "violence": False}, False),
+            ]:
+                with self.subTest(verdict=verdict):
+                    response.json.return_value = {"candidates": [{
+                        "finishReason": "STOP",
+                        "content": {"parts": [{"text": json.dumps(verdict)}]},
+                    }]}
+                    self.assertIs(content_screen.clear_for_publication(video), expected)
+            self.assertEqual(post.call_args.kwargs["json"]["contents"][0]["parts"][0][
+                "videoMetadata"
+            ]["fps"], 8)
+            response.json.return_value = {"promptFeedback": {"blockReason": "SAFETY"}}
+            self.assertFalse(content_screen.clear_for_publication(video))
+            response.status_code = 503
+            with self.assertRaisesRegex(RuntimeError, "screening"):
+                content_screen.clear_for_publication(video)
+
+    def test_blocked_public_screen_never_reserves_or_connects(self):
+        video = self.root / "fixture.mp4"
+        video.write_bytes(b"synthetic")
+        ledger = Mock()
+        ledger.load.return_value = {"version": 1, "records": []}
+        with patch.dict(os.environ, {"GITHUB_RUN_ID": "104"}), patch.object(
+            daily, "render", return_value=video
+        ), patch.object(content_screen, "clear_for_publication", return_value=False), patch.object(
+            youtube, "connect"
+        ) as connect:
+            self.assertEqual(daily.process(
+                ledger, configuration([self.public_source()]), "curated",
+                self.root, {}, False, "public",
+            ), "skipped_content_screen")
+        ledger.persist.assert_not_called()
+        connect.assert_not_called()
+
+    def test_cleared_public_clip_verifies_upload_and_records_url(self):
+        repository = self.setup_git_state()
+        video = self.root / "fixture.mp4"
+        video.write_bytes(b"synthetic")
+        report = {}
+        with patch.dict(os.environ, {"GITHUB_RUN_ID": "105"}), patch.object(
+            daily, "render", return_value=video
+        ), patch.object(content_screen, "clear_for_publication", return_value=True), patch.object(
+            youtube, "connect"
+        ), patch.object(youtube, "upload_public", return_value="Synthetic01") as upload:
+            with daily.Ledger(repository, self.root / "state") as ledger:
+                self.assertEqual(daily.process(
+                    ledger, configuration([self.public_source()]), "curated",
+                    self.root, report, False, "public",
+                ), "uploaded_public")
+                self.assertEqual(ledger.load()["records"][0]["status"], "uploaded_public")
+        self.assertEqual(upload.call_args.args[2]["status"]["privacyStatus"], "public")
+        self.assertEqual(report["video_url"], "https://youtube.com/shorts/Synthetic01")
 
     def test_language_confidence_and_speech_gates(self):
         data = transcript()
@@ -360,7 +456,7 @@ class DailyTests(unittest.TestCase):
                 "status": "200", "location": "https://www.googleapis.com/upload/youtube/v3/videos?upload_id=fixture"
             }), b""),
             (httplib2.Response({"status": "201"}), json.dumps({
-                "id": "synthetic", "snippet": {"channelId": channel}, "status": {"privacyStatus": "private"}
+                "id": "Synthetic01", "snippet": {"channelId": channel}, "status": {"privacyStatus": "private"}
             }).encode()),
         ]
         api = build("youtube", "v3", http=youtube.TokenTransport(http, "fake-token"))
@@ -374,6 +470,18 @@ class DailyTests(unittest.TestCase):
         self.assertEqual(json.loads(first.kwargs["body"])["status"]["privacyStatus"], "private")
         self.assertEqual(second.kwargs["method"], "PUT")
         self.assertEqual(second.kwargs["headers"]["Authorization"], "Bearer fake-token")
+
+        http.request.side_effect = [
+            (httplib2.Response({
+                "status": "200", "location": "https://www.googleapis.com/upload/youtube/v3/videos?upload_id=public"
+            }), b""),
+            (httplib2.Response({"status": "201"}), json.dumps({
+                "id": "Synthetic01", "snippet": {"channelId": channel}, "status": {"privacyStatus": "private"}
+            }).encode()),
+        ]
+        body["status"]["privacyStatus"] = "public"
+        with self.assertRaisesRegex(RuntimeError, "did not confirm"):
+            youtube.upload_public((api, channel), path, body)
 
 
 if __name__ == "__main__":

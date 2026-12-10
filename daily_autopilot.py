@@ -14,6 +14,7 @@ import time
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+import content_screen
 import curated_short
 import source_registry as registry
 import youtube_upload as youtube
@@ -77,7 +78,9 @@ class Ledger:
                 or not re.fullmatch(r"[a-f0-9]{40}", str(record.get("source_sha1", "")))
                 or not registry.normalize_url(record.get("source_page", ""))
                 or not re.fullmatch(r"[a-f0-9]{64}", str(record.get("video_sha256", "")))
-                or record.get("status") not in {"rendered", "upload_pending", "uploaded_private"}
+                or record.get("status") not in {
+                    "rendered", "upload_pending", "uploaded_private", "uploaded_public"
+                }
                 for record in data["records"]
             )
         ):
@@ -97,7 +100,20 @@ class Ledger:
         git(self.directory, "push", "origin", "HEAD:refs/heads/" + STATE_BRANCH)
 
 
-def approved_sources(config, history, language, preview):
+def public_review_matches(source):
+    clip = curated_short.clip_details(source)
+    review = source.get("public_content_review")
+    return (
+        clip is not None
+        and source.get("approved_for_public_upload") is True
+        and isinstance(review, dict)
+        and review.get("source_sha1") == registry.source_hash(source)
+        and review.get("clip") == clip
+        and all(review.get(flag) is False for flag in content_screen.FLAGS)
+    )
+
+
+def approved_sources(config, history, language, preview, visibility="private"):
     if (
         config.get("configuration_version") != 1
         or config.get("require_permission_review") is not True
@@ -108,7 +124,12 @@ def approved_sources(config, history, language, preview):
     sources = [
         source for source in config["sources"]
         if isinstance(source, dict)
-        and (preview or source.get("approved_for_private_upload") is True)
+        and (
+            preview or (
+                public_review_matches(source) if visibility == "public"
+                else source.get("approved_for_private_upload") is True
+            )
+        )
         and (language != "curated" or curated_short.clip_details(source) is not None)
         and type(source.get("size_bytes")) is int
         and 0 < source["size_bytes"] <= MAX_BYTES
@@ -284,15 +305,16 @@ def gemini_metadata(directory):
     return metadata
 
 
-def process(ledger, config, language, directory, report, preview):
+def process(ledger, config, language, directory, report, preview, visibility="private"):
     history = ledger.load()
     run_id = os.environ.get("GITHUB_RUN_ID") if not preview else None
     if not preview and not re.fullmatch(r"[0-9]+", run_id or ""):
-        raise PipelineError("Private uploads require a GitHub Actions run ID.")
+        raise PipelineError("Uploads require a GitHub Actions run ID.")
     if run_id and any(record.get("run_id") == run_id for record in history["records"]):
         return "skipped_run_already_reserved"
 
-    candidates = approved_sources(config, history, language, preview)
+    candidates = approved_sources(config, history, language, preview, visibility)
+    screened_out = False
     for index, source in enumerate(candidates):
         work = directory / f"candidate-{index}"
         work.mkdir()
@@ -311,30 +333,41 @@ def process(ledger, config, language, directory, report, preview):
         if preview:
             return "preview_ready"
 
+        if visibility == "public" and not content_screen.clear_for_publication(video):
+            screened_out = True
+            continue
+
         audience = source.get("made_for_kids")
         if type(audience) is not bool:
             raise PipelineError("The source entry requires a made_for_kids decision.")
         connection = youtube.connect()
         record = registry.register_source(source, video, history)
         marker = "GD-" + record["source_id"]
-        body = youtube.upload_body(metadata, marker, audience)
+        body = youtube.upload_body(metadata, marker, audience, visibility)
 
         # Retain only duplicate keys and the public Actions run number.
         record.pop("title", None)
         record.pop("youtube_video_id", None)
         record.update(status="upload_pending", run_id=run_id)
-        ledger.persist(history, "Reserve GyaanDose private upload")
+        ledger.persist(history, f"Reserve GyaanDose {visibility} upload")
         report.update(status="upload_outcome_unconfirmed", reference=marker)
 
         try:
-            youtube.upload_private(connection, video, body)
-            record["status"] = "uploaded_private"
-            ledger.persist(history, "Confirm GyaanDose private upload")
+            if visibility == "public":
+                video_id = youtube.upload_public(connection, video, body)
+            else:
+                youtube.upload_private(connection, video, body)
+            record["status"] = f"uploaded_{visibility}"
+            ledger.persist(history, f"Confirm GyaanDose {visibility} upload")
         except Exception:
             raise PipelineError("Upload outcome unconfirmed. Reservation retained. Review YouTube Studio.") from None
 
-        return "uploaded_private"
+        if visibility == "public":
+            report["video_url"] = "https://youtube.com/shorts/" + video_id
+        return record["status"]
 
+    if screened_out:
+        return "skipped_content_screen"
     return "skipped_no_approved_footage" if not candidates else "skipped_no_eligible_highlight"
 
 
@@ -353,15 +386,20 @@ def main():
         config = read_json(ROOT / "approved_sources.json")
         # A disabled scheduled run still validates and uses the approved registry
         # but creates no upload reservation and never calls YouTube.
-        preview = args.preview is not None or os.environ.get("ENABLE_PRIVATE_UPLOAD") != "true"
-        report["mode"] = "preview" if preview else "private"
-        if not approved_sources(config, {"records": []}, language, preview):
+        public_enabled = os.environ.get("ENABLE_PUBLIC_UPLOAD") == "true"
+        private_enabled = os.environ.get("ENABLE_PRIVATE_UPLOAD") == "true"
+        visibility = "public" if public_enabled else "private"
+        preview = args.preview is not None or not (public_enabled or private_enabled)
+        report["mode"] = "preview" if preview else visibility
+        if not approved_sources(config, {"records": []}, language, preview, visibility):
             report["status"] = "skipped_no_approved_footage"
         else:
             with tempfile.TemporaryDirectory(prefix="gyaandose-") as folder:
                 work = Path(folder)
                 with Ledger(ROOT, work / "state", preview=preview) as ledger:
-                    report["status"] = process(ledger, config, language, work, report, preview)
+                    report["status"] = process(
+                        ledger, config, language, work, report, preview, visibility
+                    )
     except (PipelineError, RuntimeError) as error:
         raise SystemExit(str(error)) from None
     except Exception as error:

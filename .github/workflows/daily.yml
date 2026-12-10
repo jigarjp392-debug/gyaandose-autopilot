@@ -55,6 +55,8 @@ jobs:
         env:
           SCHEDULE: ${{ github.event.schedule }}
           ENABLE_PRIVATE_UPLOAD: ${{ vars.ENABLE_PRIVATE_UPLOAD }}
+          ENABLE_PUBLIC_UPLOAD: ${{ vars.ENABLE_PUBLIC_UPLOAD }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           YOUTUBE_CHANNEL_ID: ${{ vars.YOUTUBE_CHANNEL_ID }}
           YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
           YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
