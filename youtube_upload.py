@@ -1,4 +1,4 @@
-"""Check the authorized channel and send a single private upload attempt."""
+"""Check the authorized channel and send a single upload attempt."""
 
 import os
 import re
@@ -83,7 +83,9 @@ def verify_destination(response, expected):
         raise RuntimeError("Authorized YouTube channel does not match YOUTUBE_CHANNEL_ID.")
 
 
-def upload_body(metadata, marker, made_for_kids):
+def upload_body(metadata, marker, made_for_kids, visibility="private"):
+    if visibility not in {"private", "public"}:
+        raise RuntimeError("Unexpected upload visibility.")
     title = metadata["title"]
     description = metadata["description"] + "\n\nGyaanDose reference: " + marker
     tags = metadata["tags"]
@@ -101,15 +103,25 @@ def upload_body(metadata, marker, made_for_kids):
             "categoryId": "20",
         },
         "status": {
-            "privacyStatus": "private",
+            "privacyStatus": visibility,
             "selfDeclaredMadeForKids": made_for_kids,
         },
     }
 
 
 def upload_private(connection, video, body):
+    return upload(connection, video, body, "private")
+
+
+def upload_public(connection, video, body):
+    return upload(connection, video, body, "public")
+
+
+def upload(connection, video, body, visibility):
     from googleapiclient.http import MediaFileUpload
 
+    if body["status"]["privacyStatus"] != visibility:
+        raise RuntimeError("Upload request visibility does not match the expected visibility.")
     api, expected = connection
     media = MediaFileUpload(str(video), mimetype="video/mp4", chunksize=CHUNK_SIZE, resumable=True)
     request = api.videos().insert(
@@ -122,12 +134,12 @@ def upload_private(connection, video, body):
         _, result = request.next_chunk(num_retries=0)
         if result is not None:
             if (
-                result.get("id")
+                re.fullmatch(r"[A-Za-z0-9_-]{11}", result.get("id", ""))
                 and result.get("snippet", {}).get("channelId") == expected
-                and result.get("status", {}).get("privacyStatus") == "private"
+                and result.get("status", {}).get("privacyStatus") == visibility
             ):
-                return
-            raise RuntimeError("Upload response did not confirm the expected private video.")
+                return result["id"]
+            raise RuntimeError("Upload response did not confirm the expected video and visibility.")
     raise RuntimeError("Upload did not return a final response.")
 
 
