@@ -1,0 +1,100 @@
+
+name: GyaanDose Open License Gaming Discovery
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  discover-open-source-gaming:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Discover open-license Hindi gaming footage
+        run: python open_source_discover.py
+
+      - name: Verify discovery results
+        run: |
+          python - <<'PY'
+          import json
+
+          with open(
+              "open_source_output/open_source_candidates.json",
+              encoding="utf-8"
+          ) as f:
+              data = json.load(f)
+
+          print("==============================")
+          print("Wikimedia candidates:", data["commons_candidates"])
+          print("Archive candidates:", data["archive_candidates"])
+          print("Total candidates:", data["total_candidates"])
+          print("Request errors:", data["error_count"])
+          print("Approved candidates:", data["approved_candidates"])
+
+          candidates = data["candidates"]
+
+          assert len(candidates) == data["total_candidates"]
+
+          assert data["total_candidates"] == (
+              data["commons_candidates"]
+              + data["archive_candidates"]
+          )
+
+          assert data["approved_candidates"] == 0
+          assert data["approved_for_publishing"] == 0
+
+          seen = set()
+
+          for candidate in candidates:
+
+              assert candidate["license"] in [
+                  "CC BY",
+                  "CC0",
+                  "Public Domain Mark"
+              ]
+
+              url = candidate["download_url"]
+
+              assert url.startswith((
+                  "https://upload.wikimedia.org/",
+                  "https://archive.org/download/"
+              ))
+
+              assert url not in seen
+              seen.add(url)
+
+              assert 0 < candidate["size_bytes"] <= 524288000
+
+              assert not candidate["approved_for_testing"]
+              assert not candidate["approved_for_clipping"]
+              assert not candidate["approved_for_publishing"]
+
+          for error in data["errors"]:
+              print("Request warning:", error)
+
+          if not candidates:
+              print("WARNING: No suitable candidates found.")
+
+          print("Discovery report verification passed!")
+          print("==============================")
+          PY
+
+      - name: Upload open-license discovery report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gyaandose-open-license-gaming
+          path: open_source_output/
+          retention-days: 7
+          if-no-files-found: warn
