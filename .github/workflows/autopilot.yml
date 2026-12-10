@@ -1,0 +1,39 @@
+
+name: GyaanDose Autopilot
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "30 0 * * *"
+
+permissions:
+  contents: read
+
+jobs:
+  generate-shorts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install AI dependencies
+        run: pip install google-genai
+
+      - name: Generate Shorts scripts
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: python main.py
+
+      - name: Save generated scripts
+        uses: actions/upload-artifact@v4
+        with:
+          name: gyaandose-scripts
+          path: output/
+          retention-days: 7
