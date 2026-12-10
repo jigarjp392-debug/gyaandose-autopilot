@@ -2,9 +2,9 @@ name: GyaanDose Daily Autopilot
 
 on:
   schedule:
-    - cron: '30 6 * * *'   # 12:00 IST, Hindi/Hinglish
-    - cron: '30 11 * * *'  # 17:00 IST, Hindi/Hinglish
-    - cron: '30 15 * * *'  # 21:00 IST, English
+    - cron: '30 6 * * *'   # 12:00 IST
+    - cron: '30 11 * * *'  # 17:00 IST
+    - cron: '30 15 * * *'  # 21:00 IST
   workflow_dispatch:
     inputs:
       mode:
@@ -12,8 +12,7 @@ on:
         type: choice
         options:
           - synthetic
-          - preview-hi
-          - preview-en
+          - preview-curated
         default: synthetic
         required: true
 
@@ -49,19 +48,13 @@ jobs:
 
       - name: Preview approved footage without an upload
         if: github.event_name == 'workflow_dispatch' && inputs.mode != 'synthetic'
-        env:
-          MODE: ${{ inputs.mode }}
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          GEMINI_MODEL: gemini-3.5-flash-lite
-        run: python daily_autopilot.py --preview "${MODE#preview-}"
+        run: python daily_autopilot.py --preview curated
 
       - name: Run scheduled pipeline
         if: github.event_name == 'schedule'
         env:
           SCHEDULE: ${{ github.event.schedule }}
           ENABLE_PRIVATE_UPLOAD: ${{ vars.ENABLE_PRIVATE_UPLOAD }}
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          GEMINI_MODEL: gemini-3.5-flash-lite
           YOUTUBE_CHANNEL_ID: ${{ vars.YOUTUBE_CHANNEL_ID }}
           YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
           YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}

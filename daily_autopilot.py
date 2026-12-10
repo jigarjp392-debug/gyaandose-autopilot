@@ -14,6 +14,7 @@ import time
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+import curated_short
 import source_registry as registry
 import youtube_upload as youtube
 
@@ -21,7 +22,7 @@ ROOT = Path(__file__).resolve().parent
 STATE_BRANCH = "gyaandose-upload-state"
 STATE_PATH = "source_history.json"
 MAX_BYTES = 100 * 1024 * 1024
-SLOTS = {"30 6 * * *": "hi", "30 11 * * *": "hi", "30 15 * * *": "en"}
+SLOTS = {"30 6 * * *", "30 11 * * *", "30 15 * * *"}
 SAFE_MEDIA_ENV = ("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "SYSTEMROOT", "HF_HOME")
 
 
@@ -108,10 +109,13 @@ def approved_sources(config, history, language, preview):
         source for source in config["sources"]
         if isinstance(source, dict)
         and (preview or source.get("approved_for_private_upload") is True)
+        and (language != "curated" or curated_short.clip_details(source) is not None)
         and type(source.get("size_bytes")) is int
         and 0 < source["size_bytes"] <= MAX_BYTES
     ]
     candidates, _ = registry.select_sources(sources, history)
+    if language == "curated":
+        return candidates
     return [
         source for source in candidates
         if ("en" if source["language"].lower() in {"en", "english"} else "hi") == language
@@ -218,6 +222,16 @@ def render(source, language, directory):
     footage = input_dir / "source_video.webm"
     verified_download(source, footage)
     _, _, duration = probe(footage)
+    clip = curated_short.clip_details(source) if language == "curated" else None
+    if clip:
+        if clip["end_seconds"] > duration:
+            raise PipelineError("Approved cut extends past the end of the footage.")
+        output = directory / "shorts_output/curated_short.mp4"
+        curated_short.render(footage, output, clip, media_env())
+        expected_duration = clip["end_seconds"] - clip["start_seconds"]
+        validate_render(output, expected_duration - 0.15, expected_duration + 0.15)
+        return output
+
     if not 20 <= duration <= 600:
         raise PipelineError("Approved source video must be 20 seconds to 10 minutes.")
 
@@ -234,11 +248,16 @@ def render(source, language, directory):
 
     run_stage("smart_editor.py", directory)
     output = directory / "shorts_output/gaming_short_01.mp4"
+    validate_render(output, 20, 45.15)
+    return output
+
+
+def validate_render(output, minimum, maximum):
     video, audio, duration = probe(output)
     if (
         (video.get("width"), video.get("height"), video.get("codec_name")) != (1080, 1920, "h264")
         or audio.get("codec_name") != "aac"
-        or not 20 <= duration <= 45.15
+        or not minimum <= duration <= maximum
         or abs(float(video["duration"]) - float(audio["duration"])) > 0.25
     ):
         raise PipelineError("The rendered Short failed format or duration validation.")
@@ -247,7 +266,6 @@ def render(source, language, directory):
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=media_env(),
         check=True, timeout=180,
     )
-    return output
 
 
 def gemini_metadata(directory):
@@ -286,7 +304,10 @@ def process(ledger, config, language, directory, report, preview):
         if any(record.get("video_sha256") == digest for record in history["records"]):
             continue
 
-        metadata = gemini_metadata(work)
+        if language == "curated":
+            metadata = curated_short.metadata(source, curated_short.clip_details(source))
+        else:
+            metadata = gemini_metadata(work)
         if preview:
             return "preview_ready"
 
@@ -319,10 +340,10 @@ def process(ledger, config, language, directory, report, preview):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--preview", choices=["hi", "en"])
+    parser.add_argument("--preview", choices=["curated", "hi", "en"])
     args = parser.parse_args()
     schedule = os.environ.get("SCHEDULE", "")
-    language = args.preview or SLOTS.get(schedule)
+    language = args.preview or ("curated" if schedule in SLOTS else None)
     if not language:
         raise SystemExit("Choose a preview language or use a configured schedule.")
 
