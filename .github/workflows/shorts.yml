@@ -1,5 +1,5 @@
 
-name: GyaanDose Automatic Gaming Shorts
+name: GyaanDose Complete Shorts Production
 
 on:
   workflow_dispatch:
@@ -7,10 +7,18 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: gyaandose-shorts-production
+  cancel-in-progress: false
+
 jobs:
-  create-gaming-short:
+  produce-short:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+
+    env:
+      PYTHONUNBUFFERED: "1"
+      GEMINI_MODEL: gemini-3.5-flash-lite
 
     steps:
       - name: Checkout repository
@@ -21,58 +29,413 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Install FFmpeg and fonts
+      - name: Install video processing tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y ffmpeg fonts-noto-core fonts-noto-extra
+          sudo apt-get install -y \
+            ffmpeg \
+            fonts-noto-core \
+            fonts-noto-extra
+
           fc-cache -f
 
-      - name: Install Whisper AI
+      - name: Install Python dependencies
         run: |
           python -m pip install --upgrade pip
-          python -m pip install requests
-          python -m pip install faster-whisper==1.1.1
+          pip install requests faster-whisper==1.1.1
 
-      - name: Verify dependencies
+      - name: Verify production modules
         run: |
-          python -c "import requests; from faster_whisper import WhisperModel; print('Whisper ready')"
+          python -m py_compile \
+            commons_download.py \
+            transcribe.py \
+            highlight.py \
+            effects.py \
+            smart_cuts.py \
+            shorts_editor.py \
+            smart_editor.py \
+            gemini_retry.py \
+            metadata_generator.py
+
           ffmpeg -version
           fc-match "Noto Sans"
 
-      - name: Download original gaming video
-        run: python commons_download.py
-
-      - name: Recognize streamer speech
-        run: python transcribe.py
-
-      - name: Detect exciting gaming highlights
-        run: python highlight.py
-
-      - name: Apply smart cuts and automatic zoom
-        run: python smart_editor.py
-
-      - name: Verify final video
+      - name: Download verified test footage
         run: |
-          ffprobe -v error \
+          python commons_download.py
+
+      - name: AI speech recognition
+        run: |
+          python transcribe.py
+
+      - name: Automatic highlight detection
+        run: |
+          python highlight.py
+
+      - name: Render smart gaming Short
+        run: |
+          python smart_editor.py
+
+      - name: Generate multilingual AI metadata
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          python metadata_generator.py
+
+      - name: Inspect final video
+        run: |
+          ffprobe \
+            -v error \
             -show_format \
             -show_streams \
             -of json \
             shorts_output/gaming_short_01.mp4 \
             > shorts_output/video_info.json
 
-      - name: Verify smart editing report
+      - name: Verify complete production package
         run: |
-          python -c "import json; d=json.load(open('shorts_output/smart_cuts.json')); print(json.dumps(d,indent=2)); assert 20 <= d['duration'] <= 45; assert not d['approved_for_publishing']"
+          python - <<'PY'
+          import json
+          import hashlib
 
-      - name: Upload smart gaming Short
+          from pathlib import Path
+          from datetime import datetime, timezone
+
+          def read_json(path):
+              return json.loads(
+                  Path(path).read_text(
+                      encoding="utf-8"
+                  )
+              )
+
+          required_files = [
+              "shorts_output/gaming_short_01.mp4",
+              "shorts_output/short_metadata.json",
+              "shorts_output/smart_cuts.json",
+              "shorts_output/effects.json",
+              "shorts_output/subtitles.ass",
+              "shorts_output/video_info.json",
+              "metadata_output/youtube_metadata.json",
+              "metadata_output/youtube_metadata.txt",
+              "download_output/source_metadata.json",
+              "download_output/attribution.txt",
+              "transcription_output/transcript.json",
+              "highlight_output/highlights.json"
+          ]
+
+          for filename in required_files:
+
+              path = Path(filename)
+
+              assert path.is_file(), (
+                  f"Missing file: {filename}"
+              )
+
+              assert path.stat().st_size > 0, (
+                  f"Empty file: {filename}"
+              )
+
+          short = read_json(
+              "shorts_output/short_metadata.json"
+          )
+
+          metadata = read_json(
+              "metadata_output/youtube_metadata.json"
+          )
+
+          source = read_json(
+              "download_output/source_metadata.json"
+          )
+
+          media = read_json(
+              "shorts_output/video_info.json"
+          )
+
+          video_stream = next(
+              stream
+              for stream in media["streams"]
+              if stream["codec_type"] == "video"
+          )
+
+          audio_stream = next(
+              stream
+              for stream in media["streams"]
+              if stream["codec_type"] == "audio"
+          )
+
+          duration = float(
+              media["format"]["duration"]
+          )
+
+          assert 20 <= duration <= 45
+
+          assert video_stream["width"] == 1080
+          assert video_stream["height"] == 1920
+
+          assert video_stream["codec_name"] == "h264"
+          assert audio_stream["codec_name"] == "aac"
+
+          assert abs(
+              duration - float(short["duration"])
+          ) <= 0.25
+
+          assert abs(
+              duration - float(metadata["video_duration"])
+          ) <= 0.25
+
+          assert source["download_verified"] is True
+
+          assert short["original_audio"] is True
+
+          assert short["dynamic_subtitles"] is True
+
+          assert short[
+              "audio_protection_enabled"
+          ] is True
+
+          assert metadata["title"].strip()
+
+          assert len(metadata["title"]) <= 85
+
+          assert metadata["description"].strip()
+
+          assert len(
+              metadata["description"]
+          ) <= 5000
+
+          assert 3 <= len(
+              metadata["hashtags"]
+          ) <= 6
+
+          assert "#Shorts" in metadata["hashtags"]
+
+          assert 4 <= len(
+              metadata["tags"]
+          ) <= 12
+
+          assert len(
+              ", ".join(metadata["tags"])
+          ) <= 450
+
+          assert metadata[
+              "attribution_fields_complete"
+          ] is True
+
+          assert metadata["source_title"] == (
+              source["title"]
+          )
+
+          assert metadata["source_author"] == (
+              source["author"]
+          )
+
+          assert metadata["source_page"] == (
+              source["source_page"]
+          )
+
+          assert metadata["source_license"] == (
+              source["license"]
+          )
+
+          for value in [
+              source["author"],
+              source["source_page"],
+              source["license_url"]
+          ]:
+
+              assert value in metadata["description"]
+
+          assert metadata["generation_method"] in [
+              "Gemini AI",
+              "Offline fallback"
+          ]
+
+          if metadata["generation_method"] == "Gemini AI":
+
+              assert metadata["model"] == (
+                  "gemini-3.5-flash-lite"
+              )
+
+          assert short[
+              "approved_for_publishing"
+          ] is False
+
+          assert metadata[
+              "approved_for_publishing"
+          ] is False
+
+          assert source[
+              "approved_for_publishing"
+          ] is False
+
+          assert metadata[
+              "automatic_upload_enabled"
+          ] is False
+
+          assert metadata["metadata_is_draft"] is True
+
+          assert metadata[
+              "human_review_required"
+          ] is True
+
+          video = Path(
+              "shorts_output/gaming_short_01.mp4"
+          )
+
+          digest = hashlib.sha256()
+
+          with video.open("rb") as file:
+
+              for chunk in iter(
+                  lambda: file.read(1024 * 1024),
+                  b""
+              ):
+
+                  digest.update(chunk)
+
+          report = {
+              "generated_at": datetime.now(
+                  timezone.utc
+              ).isoformat(),
+
+              "channel": "GyaanDose",
+
+              "production_pipeline_passed": True,
+
+              "test_footage_only": True,
+
+              "video_created": True,
+
+              "metadata_created": True,
+
+              "video_file": str(video),
+
+              "video_size_bytes": video.stat().st_size,
+
+              "video_sha256": digest.hexdigest(),
+
+              "duration": round(duration, 3),
+
+              "resolution": "1080x1920",
+
+              "video_codec": "h264",
+
+              "audio_codec": "aac",
+
+              "language": metadata["language"],
+
+              "game": metadata["game"],
+
+              "title": metadata["title"],
+
+              "description": metadata["description"],
+
+              "hashtags": metadata["hashtags"],
+
+              "tags": metadata["tags"],
+
+              "generation_method": metadata[
+                  "generation_method"
+              ],
+
+              "gemini_model": metadata.get("model"),
+
+              "fallback_reason": metadata.get(
+                  "fallback_reason"
+              ),
+
+              "original_audio": True,
+
+              "dynamic_subtitles": True,
+
+              "audio_protection_enabled": True,
+
+              "total_smart_cuts": short.get(
+                  "total_cuts", 0
+              ),
+
+              "total_zoom_effects": short.get(
+                  "total_zoom_effects", 0
+              ),
+
+              "source_title": source["title"],
+
+              "source_author": source["author"],
+
+              "source_page": source["source_page"],
+
+              "source_license": source["license"],
+
+              "attribution_complete": True,
+
+              "source_rights_verified": metadata.get(
+                  "source_rights_verified", False
+              ),
+
+              "duplicate_prevention_enabled": False,
+
+              "visual_review_required": True,
+
+              "factual_accuracy_review_required": True,
+
+              "human_review_required": True,
+
+              "approved_for_publishing": False,
+
+              "automatic_upload_enabled": False
+          }
+
+          output = Path("production_output")
+          output.mkdir(exist_ok=True)
+
+          (
+              output / "production_summary.json"
+          ).write_text(
+              json.dumps(
+                  report,
+                  indent=2,
+                  ensure_ascii=False
+              ),
+              encoding="utf-8"
+          )
+
+          print("==============================")
+          print("GYAANDOSE PRODUCTION COMPLETE")
+          print("==============================")
+          print("Video:", video)
+          print("Duration:", duration)
+          print("Resolution: 1080x1920")
+          print("Language:", metadata["language"])
+          print("Title:", metadata["title"])
+          print("Metadata:", metadata["generation_method"])
+          print("Smart cuts:", report["total_smart_cuts"])
+          print("Zoom effects:", report["total_zoom_effects"])
+          print("Attribution: PASSED")
+          print("Publishing: DISABLED")
+          print("==============================")
+          PY
+
+      - name: Verify video decoding
+        run: |
+          ffmpeg \
+            -v error \
+            -xerror \
+            -i shorts_output/gaming_short_01.mp4 \
+            -f null -
+
+      - name: Upload complete Shorts package
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: gyaandose-smart-gaming-short
+          name: gyaandose-complete-shorts-package
           path: |
+            production_output/
             shorts_output/
-            highlight_output/highlights.json
-            transcription_output/transcript.json
+            metadata_output/
             download_output/source_metadata.json
             download_output/attribution.txt
+            transcription_output/transcript.json
+            transcription_output/transcript.txt
+            highlight_output/highlights.json
           retention-days: 7
-          if-no-files-found: error
+          if-no-files-found: warn
