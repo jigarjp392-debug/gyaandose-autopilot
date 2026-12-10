@@ -1,6 +1,9 @@
 """Cloud discovery fixtures that never contact a platform."""
 
+from contextlib import redirect_stdout
+import io
 import json
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -48,7 +51,9 @@ class CreatorSearchTests(unittest.TestCase):
             self.assertEqual(checks["Wikimedia Commons"]["status"], "ok")
 
     def test_discovery_report_cannot_enter_the_upload_queue(self):
-        with TemporaryDirectory() as directory, patch.object(
+        with TemporaryDirectory() as directory, patch.dict(
+            os.environ, {"GITHUB_STEP_SUMMARY": ""}
+        ), redirect_stdout(io.StringIO()), patch.object(
             discovery, "Path", side_effect=lambda path: Path(directory) / path
         ), patch.object(discovery.youtube, "connect", return_value=(Mock(), None)), patch.object(
             discovery, "search", return_value={
