@@ -1,0 +1,285 @@
+
+name: GyaanDose Hindi and Hinglish Metadata Validation
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  language-metadata-validation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Verify Python files
+        run: |
+          python -m py_compile metadata_generator.py
+          python -m py_compile metadata_language_test.py
+
+      - name: Run multilingual metadata tests
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: gemini-3.5-flash-lite
+        run: |
+          python -u metadata_language_test.py
+
+      - name: Verify language validation results
+        if: always()
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          output = Path(
+              "metadata_language_output"
+          )
+
+          path = (
+              output /
+              "metadata_language_summary.json"
+          )
+
+          assert path.exists(), (
+              "Language summary missing"
+          )
+
+          report = json.loads(
+              path.read_text(encoding="utf-8")
+          )
+
+          assert report["model"] == (
+              "gemini-3.5-flash-lite"
+          )
+
+          assert report["synthetic_test_only"] is True
+
+          assert report["total_tests"] == 6
+
+          assert report["api_key_present"] is True
+
+          assert report["approved_for_publishing"] == 0
+
+          assert report["real_streamer_validation"] is False
+
+          assert report[
+              "human_language_review_required"
+          ] is True
+
+          assert report[
+              "factual_accuracy_review_required"
+          ] is True
+
+          results = report["results"]
+
+          assert len(results) == 6
+
+          expected_tests = {
+              (language, mode)
+              for language in [
+                  "hindi",
+                  "hinglish",
+                  "english"
+              ]
+              for mode in [
+                  "ai",
+                  "fallback"
+              ]
+          }
+
+          actual_tests = {
+              (item["test_id"], item["mode"])
+              for item in results
+          }
+
+          assert actual_tests == expected_tests
+
+          print("==============================")
+          print("GYAANDOSE LANGUAGE TEST RESULTS")
+          print("==============================")
+
+          for item in results:
+
+              print(
+                  "Language:",
+                  item["test_id"]
+              )
+
+              print(
+                  "Mode:",
+                  item["mode"]
+              )
+
+              print(
+                  "Method:",
+                  item["generation_method"]
+              )
+
+              print(
+                  "Passed:",
+                  item["passed"]
+              )
+
+              print(
+                  "Title:",
+                  item.get("title")
+              )
+
+              print(
+                  "Language signals:",
+                  item.get("language_signals")
+              )
+
+              print(
+                  "Fallback reason:",
+                  item.get("fallback_reason")
+              )
+
+              print(
+                  "Error:",
+                  item.get("error")
+              )
+
+              print("------------------------------")
+
+          for item in results:
+
+              assert item[
+                  "approved_for_publishing"
+              ] is False
+
+              directory = (
+                  output /
+                  item["test_id"] /
+                  item["mode"]
+              )
+
+              for filename in [
+                  "youtube_metadata.json",
+                  "youtube_metadata.txt",
+                  "test_result.json"
+              ]:
+
+                  file = directory / filename
+
+                  assert file.exists(), (
+                      f"Missing file: {file}"
+                  )
+
+                  assert file.stat().st_size > 0
+
+              metadata = json.loads(
+                  (
+                      directory /
+                      "youtube_metadata.json"
+                  ).read_text(encoding="utf-8")
+              )
+
+              assert metadata[
+                  "metadata_is_draft"
+              ] is True
+
+              assert metadata[
+                  "automatic_upload_enabled"
+              ] is False
+
+              assert metadata[
+                  "approved_for_publishing"
+              ] is False
+
+              assert metadata[
+                  "source_rights_verified"
+              ] is False
+
+              assert metadata[
+                  "attribution_fields_complete"
+              ] is False
+
+              assert len(metadata["title"]) <= 85
+
+              assert len(metadata["description"]) <= 5000
+
+              assert 3 <= len(
+                  metadata["hashtags"]
+              ) <= 6
+
+              assert "#Shorts" in metadata["hashtags"]
+
+              assert 4 <= len(
+                  metadata["tags"]
+              ) <= 12
+
+              if item["mode"] == "ai":
+
+                  assert metadata[
+                      "generation_method"
+                  ] == "Gemini AI"
+
+                  assert metadata["model"] == (
+                      "gemini-3.5-flash-lite"
+                  )
+
+              else:
+
+                  assert metadata[
+                      "generation_method"
+                  ] == "Offline fallback"
+
+          assert report["passed_tests"] == 6
+
+          assert report["ai_tests_passed"] == 3
+
+          assert report["fallback_tests_passed"] == 3
+
+          assert report["hindi_ai_passed"] is True
+
+          assert report["hinglish_ai_passed"] is True
+
+          assert report["english_ai_passed"] is True
+
+          assert report[
+              "all_metadata_structures_passed"
+          ] is True
+
+          assert report[
+              "publishing_safety_passed"
+          ] is True
+
+          print("==============================")
+          print("ALL LANGUAGE TESTS PASSED")
+          print("Hindi AI: PASSED")
+          print("Hinglish AI: PASSED")
+          print("English AI: PASSED")
+          print("Offline fallback: 3/3 PASSED")
+          print("Publishing safety: PASSED")
+          print("Approved for publishing: 0")
+          print("==============================")
+          PY
+
+      - name: Verify production files unchanged
+        if: always()
+        run: |
+          git diff --exit-code -- \
+            metadata_generator.py \
+            metadata_language_test.py \
+            smart_editor.py \
+            shorts_editor.py \
+            approved_sources.json
+
+      - name: Upload language validation reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gyaandose-multilingual-metadata-test
+          path: metadata_language_output/
+          retention-days: 7
+          if-no-files-found: warn
