@@ -1,0 +1,119 @@
+
+name: GyaanDose Improved Gaming Source Discovery
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  discover-gaming-sources:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Verify Python files
+        run: |
+          python -m py_compile open_source_discover.py
+          python -m py_compile gaming_source_v2.py
+
+      - name: Discover gaming footage
+        run: python -u gaming_source_v2.py
+
+      - name: Verify gaming source shortlist
+        run: |
+          python - <<'PY'
+          import json
+          from collections import Counter
+
+          with open(
+              "gaming_source_output/gaming_source_candidates.json",
+              encoding="utf-8"
+          ) as f:
+              data = json.load(f)
+
+          candidates = data["candidates"]
+
+          print("==============================")
+          print("Wikimedia:", data["commons_candidates"])
+          print("Internet Archive:", data["archive_candidates"])
+          print("Total discovered:", data["total_discovered"])
+          print("Passed filter:", data["passed_filter"])
+          print("Rejected:", data["rejected_candidates"])
+          print("Shortlisted:", data["shortlisted_candidates"])
+          print("Hindi metadata:", data["hindi_metadata_candidates"])
+          print("Speech analysis pending:", data["speech_analysis_pending"])
+          print("Request errors:", data["error_count"])
+
+          assert data["discovery_version"] == 2
+          assert len(candidates) <= 40
+          assert len(candidates) == data["shortlisted_candidates"]
+          assert data["approved_for_testing"] == 0
+          assert data["approved_for_publishing"] == 0
+
+          seen = set()
+          games = Counter()
+
+          for candidate in candidates:
+
+              url = candidate["download_url"]
+
+              assert url not in seen
+              seen.add(url)
+
+              assert url.startswith((
+                  "https://upload.wikimedia.org/",
+                  "https://archive.org/download/"
+              ))
+
+              assert candidate["license"] in [
+                  "CC BY",
+                  "CC0",
+                  "Public Domain Mark"
+              ]
+
+              assert 0 < candidate["size_bytes"] <= 524288000
+
+              detected = candidate["detected_games"]
+              game = detected[0] if detected else "Other"
+
+              games[game] += 1
+
+              assert games[game] <= 8
+
+              assert candidate["speech_analysis"]["status"] == "pending"
+
+              assert not candidate["rights_verified"]
+              assert not candidate["approved_for_testing"]
+              assert not candidate["approved_for_clipping"]
+              assert not candidate["approved_for_publishing"]
+
+          print("Game distribution:", dict(games))
+
+          for error in data["errors"]:
+              print("Request warning:", error)
+
+          if not candidates:
+              print("WARNING: No gaming candidates found.")
+
+          print("Gaming source verification passed!")
+          print("==============================")
+          PY
+
+      - name: Upload gaming source candidates
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gyaandose-improved-gaming-sources
+          path: gaming_source_output/
+          retention-days: 7
+          if-no-files-found: warn
