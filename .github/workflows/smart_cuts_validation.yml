@@ -1,0 +1,219 @@
+
+name: GyaanDose Advanced Smart Cuts Validation
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smart-cuts-validation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+
+      - name: Verify required files
+        run: |
+          python -m py_compile smart_cuts_validation.py
+          python -m py_compile smart_cuts.py
+          python -m py_compile smart_editor.py
+          python -m py_compile shorts_editor.py
+
+          ffmpeg -version
+          ffprobe -version
+
+      - name: Run advanced smart cuts validation
+        run: python -u smart_cuts_validation.py
+
+      - name: Verify smart cuts validation report
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          output = Path(
+              "smart_cuts_validation_output"
+          )
+
+          path = output / "smart_cuts_validation.json"
+
+          assert path.exists(), "Validation report missing"
+
+          report = json.loads(
+              path.read_text(encoding="utf-8")
+          )
+
+          assert report["synthetic_media"] is True
+
+          assert report["original_duration"] == 30
+
+          assert report["total_cuts"] == 2
+
+          assert report["protected_audio_cuts"] == 0
+
+          assert abs(
+              report["removed_duration"] - 4.6
+          ) <= 0.01
+
+          assert abs(
+              report["expected_final_duration"] - 25.4
+          ) <= 0.01
+
+          assert abs(
+              report["actual_final_duration"] - 25.4
+          ) <= 0.20
+
+          assert (
+              20 <= report["actual_final_duration"] <= 45
+          )
+
+          assert (
+              report["original_words"]
+              == report["synchronized_words"]
+              == 9
+          )
+
+          assert (
+              report["audio_video_duration_difference"]
+              <= 0.20
+          )
+
+          required_tests = [
+              "silence_removal_passed",
+              "background_audio_protection_passed",
+              "subtitle_timestamp_test_passed",
+              "audio_video_duration_test_passed",
+              "minimum_duration_test_passed"
+          ]
+
+          for test in required_tests:
+
+              assert report[test] is True, (
+                  f"Validation failed: {test}"
+              )
+
+              print("PASSED:", test)
+
+          expected_timestamps = {
+              "Oh": 2.0,
+              "my": 2.4,
+              "God!": 2.7,
+              "Amazing": 7.4,
+              "clutch!": 8.7,
+              "Wow!": 12.7,
+              "Crazy": 16.1,
+              "comeback!": 17.4,
+              "Incredible!": 22.4
+          }
+
+          previous_end = 0
+
+          for word in report["updated_word_timestamps"]:
+
+              assert word["start"] >= previous_end
+
+              assert word["end"] > word["start"]
+
+              assert abs(
+                  word["start"]
+                  - expected_timestamps[word["word"]]
+              ) <= 0.01
+
+              assert (
+                  word["end"]
+                  <= report["actual_final_duration"]
+              )
+
+              previous_end = word["end"]
+
+          for cut in report["cuts"]:
+
+              assert cut["silence_ratio"] >= 0.85
+
+              assert cut["end"] > cut["start"]
+
+          assert report["approved_for_publishing"] == 0
+
+          assert (
+              report["production_editor_integration_tested"]
+              is False
+          )
+
+          assert (
+              report["reaction_zoom_integration_tested"]
+              is False
+          )
+
+          assert (
+              report["visual_subtitle_rendering_tested"]
+              is False
+          )
+
+          for filename in [
+              "source_test.mp4",
+              "protected_test.mp4",
+              "trimmed_test.mp4"
+          ]:
+
+              video = output / filename
+
+              assert video.exists()
+
+              assert video.stat().st_size > 0
+
+          print("==============================")
+          print("ALL CONTROLLED SMART CUTS TESTS PASSED")
+          print("Original duration:", report["original_duration"])
+          print("Final duration:", report["actual_final_duration"])
+          print("Removed duration:", report["removed_duration"])
+          print("Total cuts:", report["total_cuts"])
+          print("Protected audio cuts:", report["protected_audio_cuts"])
+          print("Synchronized words:", report["synchronized_words"])
+          print("Audio/video difference:",
+                report["audio_video_duration_difference"])
+          print("Approved for publishing: 0")
+          print("==============================")
+          PY
+
+      - name: Inspect edited test video
+        run: |
+          ffprobe \
+            -v error \
+            -show_format \
+            -show_streams \
+            -of json \
+            smart_cuts_validation_output/trimmed_test.mp4 \
+            > smart_cuts_validation_output/video_info.json
+
+      - name: Verify edited video can be decoded
+        run: |
+          ffmpeg \
+            -v error \
+            -xerror \
+            -i smart_cuts_validation_output/trimmed_test.mp4 \
+            -map 0:v:0 \
+            -map 0:a:0 \
+            -f null -
+
+      - name: Upload smart cuts validation results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gyaandose-smart-cuts-validation
+          path: smart_cuts_validation_output/
+          retention-days: 7
+          if-no-files-found: warn
