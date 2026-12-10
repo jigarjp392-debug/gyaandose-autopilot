@@ -105,6 +105,20 @@ class DailyTests(unittest.TestCase):
         self.assertEqual(curated_short.metadata(candidates[0], source["clip"])["title"],
                          "Watch the Top Float")
 
+    def test_gta_vi_queue_rejects_other_games_and_unlabeled_clips(self):
+        history = {"version": 1, "records": []}
+        source = approval()
+        source["clip"] = {"kind": "gta", "english_title": "A Day in Vice City",
+                          "start_seconds": 3, "end_seconds": 15}
+        config = dict(configuration([source]), required_game=daily.SCHEDULED_GAME)
+        for game in (None, "grand-theft-auto-v", "bgmi"):
+            with self.subTest(game=game):
+                source["clip"]["game"] = game
+                self.assertEqual(daily.approved_sources(config, history, "curated", False), [])
+        source["clip"]["game"] = daily.SCHEDULED_GAME
+        candidates = daily.approved_sources(config, history, "curated", False)
+        self.assertEqual([item["clip"] for item in candidates], [source["clip"]])
+
     def test_download_rejects_bad_hash_size_and_redirect(self):
         source = approval()
         destination = self.root / "video"
