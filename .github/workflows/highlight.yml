@@ -1,0 +1,58 @@
+
+name: GyaanDose Automatic Highlight Detection
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  detect-gaming-highlights:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+
+      - name: Install Whisper AI
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install requests
+          python -m pip install faster-whisper==1.1.1
+
+      - name: Verify Whisper installation
+        run: |
+          python -c "import requests; from faster_whisper import WhisperModel; print('Whisper ready')"
+
+      - name: Download original gaming video
+        run: python commons_download.py
+
+      - name: Run AI speech recognition
+        run: python transcribe.py
+
+      - name: Detect exciting gaming moments
+        run: python highlight.py
+
+      - name: Upload highlight detection results
+        uses: actions/upload-artifact@v4
+        with:
+          name: gyaandose-gaming-highlights
+          path: |
+            highlight_output/highlights.json
+            transcription_output/transcript.json
+            transcription_output/transcript.txt
+            download_output/source_metadata.json
+          retention-days: 7
+          if-no-files-found: error
