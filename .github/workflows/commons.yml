@@ -1,0 +1,33 @@
+
+name: GyaanDose Wikimedia Gaming
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  discover-commons-videos:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Discover Wikimedia gaming footage
+        run: python commons_discover.py
+
+      - name: Upload discovery results
+        uses: actions/upload-artifact@v4
+        with:
+          name: gyaandose-commons-candidates
+          path: commons_output/
+          retention-days: 7
+          if-no-files-found: error
