@@ -1,182 +1,141 @@
+"""Check the authorized channel and send a single private upload attempt."""
 
 import os
-import json
-import argparse
+import re
+from urllib.parse import urlsplit
 
-from pathlib import Path
-from google.auth.transport.requests import Request
-from google.oauth2.credentials import Credentials
-from googleapiclient.discovery import build
-from googleapiclient.http import MediaFileUpload
+SCOPES = {
+    "https://www.googleapis.com/auth/youtube.readonly",
+    "https://www.googleapis.com/auth/youtube.upload",
+}
+CHUNK_SIZE = 5 * 1024 * 1024
 
 
-def authenticate():
+class TokenTransport:
+    def __init__(self, http, token):
+        self.http = http
+        self.token = token
 
-    names = [
-        "YOUTUBE_CLIENT_ID",
-        "YOUTUBE_CLIENT_SECRET",
-        "YOUTUBE_REFRESH_TOKEN"
-    ]
+    def request(self, uri, method="GET", body=None, headers=None):
+        parsed = urlsplit(uri)
+        if parsed.scheme != "https" or parsed.netloc not in {
+            "youtube.googleapis.com", "www.googleapis.com"
+        }:
+            raise RuntimeError("Unexpected YouTube API endpoint.")
+        headers = dict(headers or {})
+        headers["Authorization"] = "Bearer " + self.token
+        return self.http.request(uri, method=method, body=body, headers=headers)
 
-    for name in names:
+
+def connect():
+    import httplib2
+    from google.auth.transport.requests import Request
+    from google.oauth2.credentials import Credentials
+    from googleapiclient.discovery import build
+
+    expected = os.environ.get("YOUTUBE_CHANNEL_ID", "")
+    if not re.fullmatch(r"UC[A-Za-z0-9_-]{22}", expected):
+        raise RuntimeError("Set YOUTUBE_CHANNEL_ID to the GyaanDose UC channel ID.")
+
+    secrets = ["YOUTUBE_CLIENT_ID", "YOUTUBE_CLIENT_SECRET", "YOUTUBE_REFRESH_TOKEN"]
+    for name in secrets:
         if not os.environ.get(name):
-            raise RuntimeError(
-                f"Missing GitHub secret: {name}"
-            )
+            raise RuntimeError(f"Missing repository secret {name}.")
 
     credentials = Credentials(
         token=None,
-        refresh_token=os.environ[
-            "YOUTUBE_REFRESH_TOKEN"
-        ],
-        token_uri=(
-            "https://oauth2.googleapis.com/token"
-        ),
-        client_id=os.environ[
-            "YOUTUBE_CLIENT_ID"
-        ],
-        client_secret=os.environ[
-            "YOUTUBE_CLIENT_SECRET"
-        ],
-        scopes=[
-            "https://www.googleapis.com/auth/youtube.upload"
-        ]
+        refresh_token=os.environ[secrets[2]],
+        token_uri="https://oauth2.googleapis.com/token",
+        client_id=os.environ[secrets[0]],
+        client_secret=os.environ[secrets[1]],
+        scopes=sorted(SCOPES),
     )
 
     try:
         credentials.refresh(Request())
-
     except Exception:
-        raise RuntimeError(
-            "YouTube authentication failed. "
-            "Check OAuth secrets and token expiry."
-        ) from None
+        raise RuntimeError("YouTube OAuth refresh failed.") from None
 
-    print("YouTube OAuth authentication successful")
+    if not SCOPES.issubset(credentials.granted_scopes or []):
+        raise RuntimeError("The refreshed token did not confirm both YouTube scopes.")
 
-    return credentials
-
-
-def upload_video(credentials):
-
-    video = Path(
-        "shorts_output/gaming_short_01.mp4"
+    # Use the same access token for the destination check and upload.
+    # Do not use a transport that silently refreshes and replays requests.
+    http = httplib2.Http(timeout=60)
+    http.follow_redirects = False
+    api = build(
+        "youtube", "v3", http=TokenTransport(http, credentials.token), cache_discovery=False
     )
+    request = api.channels().list(part="id", mine=True, maxResults=50)
+    try:
+        response = request.execute(num_retries=0)
+    except Exception:
+        raise RuntimeError("YouTube channel lookup failed.") from None
 
-    metadata = json.loads(
-        Path(
-            "metadata_output/youtube_metadata.json"
-        ).read_text(encoding="utf-8")
-    )
+    verify_destination(response, expected)
+    return api, expected
 
-    source = json.loads(
-        Path(
-            "download_output/source_metadata.json"
-        ).read_text(encoding="utf-8")
-    )
 
-    if source.get(
-        "approved_for_publishing"
-    ) is not True:
+def verify_destination(response, expected):
+    if response.get("nextPageToken") or [
+        item.get("id") for item in response.get("items", [])
+    ] != [expected]:
+        raise RuntimeError("Authorized YouTube channel does not match YOUTUBE_CHANNEL_ID.")
 
-        raise RuntimeError(
-            "Source is not approved for publishing"
-        )
 
-    if metadata.get(
-        "approved_for_publishing"
-    ) is not True:
-
-        raise RuntimeError(
-            "Metadata is not approved for publishing"
-        )
-
-    if metadata.get(
-        "source_rights_verified"
-    ) is not True:
-
-        raise RuntimeError(
-            "Source rights are not verified"
-        )
-
-    if not video.is_file():
-
-        raise RuntimeError("Video file missing")
-
-    youtube = build(
-        "youtube",
-        "v3",
-        credentials=credentials,
-        cache_discovery=False
-    )
-
-    body = {
+def upload_body(metadata, marker, made_for_kids):
+    title = metadata["title"]
+    description = metadata["description"] + "\n\nGyaanDose reference: " + marker
+    tags = metadata["tags"]
+    if not title.strip() or len(title) > 100 or "<" in title or ">" in title:
+        raise RuntimeError("Invalid YouTube title.")
+    if len(description.encode("utf-8")) > 5000 or any(c in description for c in "<>"):
+        raise RuntimeError("Invalid YouTube description.")
+    if sum(len(tag.encode("utf-8")) + 3 for tag in tags) > 500:
+        raise RuntimeError("YouTube tags exceed the limit.")
+    return {
         "snippet": {
-            "title": metadata["title"],
-            "description": metadata["description"],
-            "tags": metadata["tags"],
-            "categoryId": "20"
+            "title": title,
+            "description": description,
+            "tags": tags,
+            "categoryId": "20",
         },
         "status": {
-            "privacyStatus": "private"
-        }
+            "privacyStatus": "private",
+            "selfDeclaredMadeForKids": made_for_kids,
+        },
     }
 
-    media = MediaFileUpload(
-        str(video),
-        mimetype="video/mp4",
-        chunksize=5 * 1024 * 1024,
-        resumable=True
+
+def upload_private(connection, video, body):
+    from googleapiclient.http import MediaFileUpload
+
+    api, expected = connection
+    media = MediaFileUpload(str(video), mimetype="video/mp4", chunksize=CHUNK_SIZE, resumable=True)
+    request = api.videos().insert(
+        part="snippet,status", body=body, media_body=media, notifySubscribers=False
     )
-
-    request = youtube.videos().insert(
-        part="snippet,status",
-        body=body,
-        media_body=media
-    )
-
-    response = None
-
-    while response is None:
-
-        progress, response = request.next_chunk()
-
-        if progress:
-
-            print(
-                "Upload progress:",
-                int(progress.progress() * 100),
-                "%"
-            )
-
-    print("Private video uploaded successfully")
-    print("Video ID:", response["id"])
-
-
-def main():
-
-    parser = argparse.ArgumentParser()
-
-    parser.add_argument(
-        "--upload",
-        action="store_true"
-    )
-
-    args = parser.parse_args()
-
-    credentials = authenticate()
-
-    if args.upload:
-
-        upload_video(credentials)
-
-    else:
-
-        print("Authentication test PASSED")
-        print("Video upload: DISABLED")
-        print("No video uploaded")
+    # The client probes the same resumable session after some errors when
+    # called again. Stop on the first error and preserve the durable reservation.
+    max_steps = (video.stat().st_size + CHUNK_SIZE - 1) // CHUNK_SIZE + 1
+    for _ in range(max_steps):
+        _, result = request.next_chunk(num_retries=0)
+        if result is not None:
+            if (
+                result.get("id")
+                and result.get("snippet", {}).get("channelId") == expected
+                and result.get("status", {}).get("privacyStatus") == "private"
+            ):
+                return
+            raise RuntimeError("Upload response did not confirm the expected private video.")
+    raise RuntimeError("Upload did not return a final response.")
 
 
 if __name__ == "__main__":
-
-    main()
+    try:
+        connect()
+    except RuntimeError as error:
+        raise SystemExit(str(error)) from None
+    except Exception:
+        raise SystemExit("YouTube connection check failed.") from None
+    print("Both YouTube scopes and the configured channel were verified. No video uploaded.")
