@@ -14,7 +14,7 @@ def clip_details(source):
     title = clip.get("english_title")
     start, end = clip.get("start_seconds"), clip.get("end_seconds")
     if (
-        clip.get("kind") not in {"bgmi", "gta", "experiment"}
+        clip.get("kind") not in {"bgmi", "gta", "gaming", "ishowspeed"}
         or not isinstance(title, str)
         or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ,.!?':&()-]{0,79}", title)
         or not re.search(r"[A-Za-z]", title)
