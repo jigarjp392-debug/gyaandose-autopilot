@@ -14,6 +14,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
+import curated_short
 import daily_autopilot as daily
 import youtube_upload as youtube
 
@@ -85,6 +86,20 @@ class DailyTests(unittest.TestCase):
         render.assert_not_called()
         connect.assert_not_called()
         ledger.persist.assert_not_called()
+
+    def test_curated_queue_requires_reviewed_clip_details(self):
+        source = approval()
+        history = {"version": 1, "records": []}
+        self.assertEqual(daily.approved_sources(configuration([source]), history, "curated", False), [])
+        for bad_title in ["रुको", "{\\pos(1,2)}", "123"]:
+            source["clip"] = {"kind": "experiment", "english_title": bad_title,
+                              "start_seconds": 3, "end_seconds": 15}
+            self.assertIsNone(curated_short.clip_details(source))
+        source["clip"]["english_title"] = "Watch the Top Float"
+        candidates = daily.approved_sources(configuration([source]), history, "curated", False)
+        self.assertEqual(len(candidates), 1)
+        self.assertEqual(curated_short.metadata(candidates[0], source["clip"])["title"],
+                         "Watch the Top Float")
 
     def test_download_rejects_bad_hash_size_and_redirect(self):
         source = approval()
