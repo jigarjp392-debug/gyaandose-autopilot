@@ -1,0 +1,263 @@
+
+name: GyaanDose Production Editor Integration
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  production-editor-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install FFmpeg and subtitle fonts
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            ffmpeg \
+            fonts-noto-core \
+            fonts-noto-extra
+
+          fc-cache -f
+
+      - name: Verify production editor files
+        run: |
+          python -m py_compile smart_cuts.py
+          python -m py_compile smart_editor.py
+          python -m py_compile shorts_editor.py
+          python -m py_compile effects.py
+          python -m py_compile smart_cuts_validation.py
+          python -m py_compile production_editor_test.py
+
+          ffmpeg -version
+          ffprobe -version
+
+          fc-match "Noto Sans"
+          fc-match "Noto Sans Devanagari"
+
+      - name: Run production editor integration tests
+        run: python -u production_editor_test.py
+
+      - name: Verify production integration report
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          output = Path("production_test_output")
+
+          path = output / "production_integration.json"
+
+          assert path.exists(), "Integration report missing"
+
+          report = json.loads(
+              path.read_text(encoding="utf-8")
+          )
+
+          assert report["synthetic_media"] is True
+
+          assert report["total_tests"] == 2
+          assert report["passed_tests"] == 2
+
+          required_tests = [
+              "production_editor_integration_passed",
+              "positive_smart_cuts_passed",
+              "background_audio_protection_passed",
+              "subtitle_generation_passed",
+              "reaction_effect_generation_passed",
+              "vertical_video_rendering_passed",
+              "video_decoding_passed"
+          ]
+
+          for test in required_tests:
+
+              assert report[test] is True, (
+                  f"Failed: {test}"
+              )
+
+              print("PASSED:", test)
+
+          results = {
+              item["test_name"]: item
+              for item in report["results"]
+          }
+
+          assert len(report["results"]) == 2
+
+          assert set(results) == {
+              "positive_smart_cuts",
+              "protected_audio"
+          }
+
+          positive = results["positive_smart_cuts"]
+          protected = results["protected_audio"]
+
+          assert positive["total_cuts"] == 2
+
+          assert abs(
+              positive["removed_duration"] - 4.6
+          ) <= 0.15
+
+          assert protected["total_cuts"] == 0
+
+          assert abs(
+              protected["removed_duration"]
+          ) <= 0.01
+
+          assert abs(
+              positive["video_info"]["duration"] - 25.4
+          ) <= 0.25
+
+          assert abs(
+              protected["video_info"]["duration"] - 30
+          ) <= 0.25
+
+          for name, result in results.items():
+
+              assert result["passed"] is True
+
+              assert (
+                  result["production_editor_executed"]
+                  is True
+              )
+
+              assert result["subtitle_events"] > 0
+
+              assert (
+                  result["dynamic_subtitle_tags_detected"]
+                  is True
+              )
+
+              assert result["total_zoom_effects"] >= 1
+
+              assert (
+                  len(result["effects"])
+                  == result["total_zoom_effects"]
+              )
+
+              video = result["video_info"]
+
+              assert video["width"] == 1080
+              assert video["height"] == 1920
+
+              assert video["video_codec"] == "h264"
+              assert video["audio_codec"] == "aac"
+
+              assert 20 <= video["duration"] <= 45
+
+              assert (
+                  video["audio_video_duration_difference"]
+                  <= 0.20
+              )
+
+              assert video["decoding_passed"] is True
+
+              assert (
+                  result["approved_for_publishing"]
+                  is False
+              )
+
+              for effect in result["effects"]:
+
+                  assert 0 <= effect["start"]
+
+                  assert effect["end"] > effect["start"]
+
+                  assert (
+                      effect["end"]
+                      <= video["duration"] + 0.25
+                  )
+
+              directory = output / name
+
+              for filename in [
+                  "test_short.mp4",
+                  "test_result.json",
+                  "short_metadata.json",
+                  "smart_cuts.json",
+                  "subtitles.ass",
+                  "effects.json"
+              ]:
+
+                  file = directory / filename
+
+                  assert file.exists(), (
+                      f"Missing output: {file}"
+                  )
+
+                  assert file.stat().st_size > 0
+
+              print("------------------------------")
+              print("Test:", name)
+              print("Duration:", video["duration"])
+              print("Cuts:", result["total_cuts"])
+              print("Subtitle events:", result["subtitle_events"])
+              print("Reaction zooms:", result["total_zoom_effects"])
+              print("Resolution: 1080x1920")
+              print("Publishing approved: False")
+
+          assert report["approved_for_publishing"] == 0
+
+          assert report["human_review_required"] is True
+
+          assert (
+              report["visual_synchronization_verified"]
+              is False
+          )
+
+          print("==============================")
+          print("PRODUCTION INTEGRATION PASSED")
+          print("Tests passed: 2/2")
+          print("Positive smart cuts: PASSED")
+          print("Background audio protection: PASSED")
+          print("Dynamic subtitle generation: PASSED")
+          print("Reaction effect generation: PASSED")
+          print("Vertical rendering: PASSED")
+          print("Visual review: STILL REQUIRED")
+          print("Approved for publishing: 0")
+          print("==============================")
+          PY
+
+      - name: Generate final video technical reports
+        run: |
+          for test in positive_smart_cuts protected_audio
+          do
+            ffprobe \
+              -v error \
+              -show_format \
+              -show_streams \
+              -of json \
+              "production_test_output/$test/test_short.mp4" \
+              > "production_test_output/$test/video_info.json"
+          done
+
+      - name: Verify production files remain unchanged
+        run: |
+          git diff --exit-code -- \
+            smart_cuts.py \
+            smart_editor.py \
+            shorts_editor.py \
+            effects.py \
+            approved_sources.json
+
+      - name: Upload production integration results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gyaandose-production-editor-test
+          path: |
+            production_test_output/
+            shorts_output/
+          retention-days: 7
+          if-no-files-found: warn
