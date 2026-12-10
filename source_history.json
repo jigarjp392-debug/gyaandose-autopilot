@@ -1,4 +1,12 @@
 {
   "version": 1,
-  "records": []
+  "records": [
+    {
+      "source_id": "c928d5152c841975635ed714dddd75bb9a8760638e3e16f9e7e33e00394e0796",
+      "source_page": "https://commons.wikimedia.org/wiki/File:Project_CARS_-_Career_Mode_Trailer.webm",
+      "source_sha1": "a89e84e6439788967cd7aa309f69c27e44a4ecf2",
+      "video_sha256": "9eff24d11436ba378559d713efa55227362993b5b559c46515a0cc3bb019c088",
+      "status": "uploaded_public"
+    }
+  ]
 }
