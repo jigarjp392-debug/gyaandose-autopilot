@@ -14,6 +14,13 @@
       "source_sha1": "0003416706afc85984c9d6bf51218268682f6d70",
       "video_sha256": "dc212c2bcf6ce6dcc0d52752cddd6ad2d7e781d6b57ce986df606b39d0d6c23f",
       "status": "uploaded_public"
+    },
+    {
+      "source_id": "443cb55718defe16dcb68504a1d8a0c3c039bf037d9e63c82fb3289ce071b776",
+      "source_page": "https://www.twitch.tv/ishowspeed/clip/CoweringRockyTarsierDancingBanana-Fv-uPtKT633rNeq2",
+      "source_sha1": "49021fea4073791df1197734d1b848d5997f38ed",
+      "video_sha256": "fdfc181584ac4f76dd60d6392518c28b9442ad2d3f7a733b3d8cb96fb968fd20",
+      "status": "uploaded_public"
     }
   ]
 }
