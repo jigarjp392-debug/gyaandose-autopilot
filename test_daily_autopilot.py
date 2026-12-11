@@ -132,6 +132,55 @@ class DailyTests(unittest.TestCase):
                 result = daily.approved_sources(config, history, "curated", False)
                 self.assertEqual(bool(result), accepted)
 
+    def test_reaction_clipping_requires_public_approval_bound_to_source_hash(self):
+        source = approval()
+        source["clip"] = {"kind": "gta", "game": daily.SCHEDULED_GAME,
+                          "english_title": "A Day in Vice City", "selection": "reactions"}
+        source["approved_for_public_upload"] = True
+        config = dict(configuration([source]), required_game=daily.SCHEDULED_GAME,
+                      required_clip_seconds=daily.SCHEDULED_CLIP_SECONDS)
+        history = {"records": []}
+        self.assertFalse(daily.approved_sources(config, history, "curated", False, "public"))
+        source["approved_for_automatic_clipping_sha1"] = source["sha1"]
+        self.assertTrue(daily.approved_sources(config, history, "curated", False, "public"))
+        source["clip"]["game"] = "grand-theft-auto-v"
+        self.assertFalse(daily.approved_sources(config, history, "curated", False, "public"))
+
+    def test_reaction_candidates_skip_failed_screen_and_stay_in_duration_bounds(self):
+        source = approval()
+        source["clip"] = {"kind": "gta", "game": daily.SCHEDULED_GAME,
+                          "english_title": "A Day in Vice City", "selection": "reactions"}
+        candidates = {"highlights": [
+            {"start": 0, "end": 20}, {"start": 15, "end": 45}, {"start": 50, "end": 80}
+        ]}
+        daily.save_json(self.root / "transcription_output/transcript.json", transcript())
+        daily.save_json(self.root / "highlight_output/highlights.json", candidates)
+
+        def write_candidate(_footage, output, window):
+            output.parent.mkdir(exist_ok=True)
+            output.write_bytes(str(window["start_seconds"]).encode("ascii"))
+
+        with patch.object(daily, "verified_download"), patch.object(
+            daily, "probe", return_value=(None, None, 75.5)
+        ), patch.object(daily, "run_stage") as stage, patch.object(
+            daily, "render_curated", side_effect=write_candidate
+        ) as render, patch.object(
+            content_screen, "clear_for_publication", side_effect=[False, True]
+        ) as screen:
+            video, window, rejected = daily.pick_video(
+                source, "curated", self.root, {"records": []}, screen_public=True
+            )
+
+        self.assertEqual([call.args[0] for call in stage.call_args_list], ["transcribe.py", "highlight.py"])
+        self.assertEqual(screen.call_count, 2)
+        self.assertEqual(video.read_bytes(), b"50")
+        self.assertEqual(window["end_seconds"], 75.5)
+        self.assertTrue(rejected)
+        for call in render.call_args_list:
+            cut = call.args[2]
+            self.assertTrue(25 <= cut["end_seconds"] - cut["start_seconds"] <= 30)
+        self.assertIn("#GTA6", curated_short.metadata(source, window)["description"])
+
     def test_download_rejects_bad_hash_size_and_redirect(self):
         source = approval()
         destination = self.root / "video"
