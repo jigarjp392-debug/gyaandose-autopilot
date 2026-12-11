@@ -24,7 +24,7 @@ STATE_BRANCH = "gyaandose-upload-state"
 STATE_PATH = "source_history.json"
 MAX_BYTES = 100 * 1024 * 1024
 SCHEDULED_GAME = "grand-theft-auto-vi"
-SCHEDULED_CLIP_SECONDS = (25, 30)
+SCHEDULED_CLIP_SECONDS = (15, 20)
 SLOTS = {"30 6 * * *", "30 11 * * *", "30 15 * * *"}
 SAFE_MEDIA_ENV = ("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "SYSTEMROOT", "HF_HOME")
 
