@@ -11,7 +11,7 @@ TOPIC_HASHTAGS = {
     "ishowspeed": "#IShowSpeed",
 }
 
-def clip_details(source):
+def clip_details(source, *, allow_reactions=False):
     clip = source.get("clip")
     if not isinstance(clip, dict):
         return None
@@ -23,7 +23,14 @@ def clip_details(source):
         or not isinstance(title, str)
         or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ,.!?':&()-]{0,79}", title)
         or not re.search(r"[A-Za-z]", title)
-        or type(start) not in (int, float)
+    ):
+        return None
+    if clip.get("selection") == "reactions":
+        if allow_reactions and "start_seconds" not in clip and "end_seconds" not in clip:
+            return clip
+        return None
+    if (
+        type(start) not in (int, float)
         or type(end) not in (int, float)
         or not math.isfinite(start)
         or not math.isfinite(end)
@@ -42,11 +49,14 @@ def metadata(source, clip):
         or hashtag.lower() in {"#shorts", "#gaming"}
     ):
         hashtag = TOPIC_HASHTAGS.get(clip["kind"], TOPIC_HASHTAGS["gaming"])
+    hashtags = ["#Shorts", "#Gaming", hashtag]
+    if clip.get("game") == "grand-theft-auto-vi" and hashtag.lower() not in {"#gta6", "#gtavi"}:
+        hashtags.append("#GTA6")
     return {
         "title": clip["english_title"],
         "description": (
             "Edited excerpt with the creator's original audio."
-            f"\n\n#Shorts #Gaming {hashtag}"
+            f"\n\n{' '.join(hashtags)}"
             f"\n\nOriginal: {source['title']} by {source['author']}"
             f"\nSource: {source['source_page']}"
             f"\nLicense: {source['license']} ({source['license_url']})"
