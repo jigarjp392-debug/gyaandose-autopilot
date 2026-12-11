@@ -11,11 +11,15 @@ import youtube_upload as youtube
 
 
 CREATORS = {
+    "iShowSpeed": ("UCWsDFcIhY2DBi3GB5uykGXA", ("iShowSpeed",)),
+    "Mythpat": ("UCx6F-rETGiz7xf_vkMmX2yQ", ("Mythpat",)),
+    "BeastBoyShub": ("UCI86prlqXhbkREDMTaORvLQ", ("BeastBoyShub",)),
     "CarryMinati": ("UC0IWRLai-BAwci_e9MylNGw", ("CarryMinati", "CarryisLive")),
     "Techno Gamerz": ("UCX8pnu3DYUnx8qy8V_c6oHg", ("Techno Gamerz", "Ujjwal Gamer")),
     "Live Insaan": ("UCFwKgzKe-EdTz83r6wzhmOw", ("Live Insaan", "LiveInsaan")),
 }
 RESULT_LIMIT = 12
+GTA_VI_TITLE = re.compile(r"\b(?:GTA|Grand Theft Auto)\s*[-:]?\s*(?:VI|6)\b", re.IGNORECASE)
 USER_AGENT = "GyaanDose/1.0 (https://github.com/jigarjp392-debug/gyaandose-autopilot)"
 
 
@@ -47,8 +51,10 @@ def youtube_leads(api, channel_id):
     ).execute(num_retries=1)["items"]
     ids = [item["contentDetails"]["videoId"] for item in items]
     if not ids:
-        return {"checked": 0, "leads": []}
-    videos = api.videos().list(part="snippet,status", id=",".join(ids)).execute(num_retries=1)
+        return {"checked": 0, "leads": [], "gta_vi_livestreams": []}
+    videos = api.videos().list(
+        part="snippet,status,statistics,liveStreamingDetails", id=",".join(ids)
+    ).execute(num_retries=1)
     gaming = [
         video for video in videos["items"]
         if video["id"] in ids
@@ -57,7 +63,16 @@ def youtube_leads(api, channel_id):
         and video["snippet"]["categoryId"] == "20"
         and video["status"]["privacyStatus"] == "public"
     ]
-    return {"checked": len(gaming), "leads": [
+    streams = [
+        {"title": video["snippet"]["title"],
+         "source_page": "https://www.youtube.com/watch?v=" + video["id"],
+         "total_video_views": int(video.get("statistics", {}).get("viewCount", "0"))}
+        for video in gaming
+        if video.get("liveStreamingDetails", {}).get("actualEndTime")
+        and GTA_VI_TITLE.search(video["snippet"]["title"])
+    ]
+    streams.sort(key=lambda stream: (-stream["total_video_views"], stream["source_page"]))
+    return {"checked": len(gaming), "gta_vi_livestreams": streams, "leads": [
         {"title": video["snippet"]["title"], "source_page": "https://www.youtube.com/watch?v=" + video["id"],
          "license_claim": "YouTube creativeCommon"}
         for video in gaming if video["status"].get("license") == "creativeCommon"
@@ -132,7 +147,8 @@ def main():
                 labels.append(f"{provider} unavailable ({outcome['error_type']})")
             elif provider == "YouTube":
                 labels.append(f"{outcome['checked']} public gaming videos checked, "
-                              f"{len(outcome['leads'])} marked Creative Commons on YouTube")
+                              f"{len(outcome['leads'])} marked Creative Commons, "
+                              f"{len(outcome.get('gta_vi_livestreams', []))} GTA VI broadcasts ranked by total views")
             else:
                 labels.append(f"{provider} returned {len(outcome['leads'])} leads")
         lines.append(f"- **{creator}** — " + "; ".join(labels))
