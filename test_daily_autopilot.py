@@ -119,6 +119,19 @@ class DailyTests(unittest.TestCase):
         candidates = daily.approved_sources(config, history, "curated", False)
         self.assertEqual([item["clip"] for item in candidates], [source["clip"]])
 
+    def test_scheduled_clip_duration_includes_only_25_through_30_seconds(self):
+        history = {"version": 1, "records": []}
+        source = approval()
+        source["clip"] = {"kind": "gta", "game": daily.SCHEDULED_GAME,
+                          "english_title": "A Day in Vice City", "start_seconds": 3}
+        config = dict(configuration([source]), required_game=daily.SCHEDULED_GAME,
+                      required_clip_seconds=daily.SCHEDULED_CLIP_SECONDS)
+        for duration, accepted in ((24.9, False), (25, True), (27.5, True), (30, True), (30.1, False)):
+            with self.subTest(duration=duration):
+                source["clip"]["end_seconds"] = 3 + duration
+                result = daily.approved_sources(config, history, "curated", False)
+                self.assertEqual(bool(result), accepted)
+
     def test_download_rejects_bad_hash_size_and_redirect(self):
         source = approval()
         destination = self.root / "video"
