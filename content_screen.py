@@ -11,7 +11,8 @@ MODEL_URL = (
     "https://generativelanguage.googleapis.com/v1beta/models/"
     "gemini-3.5-flash-lite:generateContent"
 )
-MAX_INLINE_BYTES = 40 * 1024 * 1024
+# The inline request limit is 20 MB including base64, prompts, and JSON.
+MAX_INLINE_BYTES = 14_000_000
 FLAGS = ("nudity", "violence", "uncertain")
 PROMPT = (
     "Screen the entire final Short, including audio, facecam, overlays, transitions, "
