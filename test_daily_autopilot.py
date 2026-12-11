@@ -119,14 +119,14 @@ class DailyTests(unittest.TestCase):
         candidates = daily.approved_sources(config, history, "curated", False)
         self.assertEqual([item["clip"] for item in candidates], [source["clip"]])
 
-    def test_scheduled_clip_duration_includes_only_25_through_30_seconds(self):
+    def test_scheduled_clip_duration_includes_only_15_through_20_seconds(self):
         history = {"version": 1, "records": []}
         source = approval()
         source["clip"] = {"kind": "gta", "game": daily.SCHEDULED_GAME,
                           "english_title": "A Day in Vice City", "start_seconds": 3}
         config = dict(configuration([source]), required_game=daily.SCHEDULED_GAME,
                       required_clip_seconds=daily.SCHEDULED_CLIP_SECONDS)
-        for duration, accepted in ((24.9, False), (25, True), (27.5, True), (30, True), (30.1, False)):
+        for duration, accepted in ((14.9, False), (15, True), (17.5, True), (20, True), (20.1, False)):
             with self.subTest(duration=duration):
                 source["clip"]["end_seconds"] = 3 + duration
                 result = daily.approved_sources(config, history, "curated", False)
@@ -151,7 +151,7 @@ class DailyTests(unittest.TestCase):
         source["clip"] = {"kind": "gta", "game": daily.SCHEDULED_GAME,
                           "english_title": "A Day in Vice City", "selection": "reactions"}
         candidates = {"highlights": [
-            {"start": 0, "end": 20}, {"start": 15, "end": 45}, {"start": 50, "end": 80}
+            {"start": 0, "end": 12}, {"start": 15, "end": 45}, {"start": 50, "end": 80}
         ]}
         daily.save_json(self.root / "transcription_output/transcript.json", transcript())
         daily.save_json(self.root / "highlight_output/highlights.json", candidates)
@@ -161,7 +161,7 @@ class DailyTests(unittest.TestCase):
             output.write_bytes(str(window["start_seconds"]).encode("ascii"))
 
         with patch.object(daily, "verified_download"), patch.object(
-            daily, "probe", return_value=(None, None, 75.5)
+            daily, "probe", return_value=(None, None, 65.5)
         ), patch.object(daily, "run_stage") as stage, patch.object(
             daily, "render_curated", side_effect=write_candidate
         ) as render, patch.object(
@@ -174,11 +174,11 @@ class DailyTests(unittest.TestCase):
         self.assertEqual([call.args[0] for call in stage.call_args_list], ["transcribe.py", "highlight.py"])
         self.assertEqual(screen.call_count, 2)
         self.assertEqual(video.read_bytes(), b"50")
-        self.assertEqual(window["end_seconds"], 75.5)
+        self.assertEqual(window["end_seconds"], 65.5)
         self.assertTrue(rejected)
         for call in render.call_args_list:
             cut = call.args[2]
-            self.assertTrue(25 <= cut["end_seconds"] - cut["start_seconds"] <= 30)
+            self.assertTrue(15 <= cut["end_seconds"] - cut["start_seconds"] <= 20)
         self.assertIn("#GTA6", curated_short.metadata(source, window)["description"])
 
     def test_download_rejects_bad_hash_size_and_redirect(self):
