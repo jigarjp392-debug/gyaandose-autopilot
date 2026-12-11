@@ -96,12 +96,14 @@ Dialogue: 0,0:00:00.00,0:00:03.00,Title,,0,0,0,,{title}
         "setsar=1[content];"
         "[background][content]overlay=(W-w)/2:(H-h)/2,ass=title.ass[v]"
     )
+    # Keep the full clip under the moderation request limit after base64 encoding.
+    rate_limit = ["-maxrate", "3200k", "-bufsize", "6400k"] if clip.get("selection") == "reactions" else []
     subprocess.run(
         [
             "ffmpeg", "-nostdin", "-v", "error", "-xerror", "-ss", str(start),
             "-i", str(source_video.resolve()), "-t", str(duration),
             "-filter_complex", video_filter, "-map", "[v]", "-map", "0:a:0",
-            "-c:v", "libx264", "-preset", "fast", "-crf", "19", "-pix_fmt", "yuv420p",
+            "-c:v", "libx264", "-preset", "fast", "-crf", "19", *rate_limit, "-pix_fmt", "yuv420p",
             "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(output.resolve()),
         ],
         check=True, cwd=output.parent, env=env, timeout=180,
