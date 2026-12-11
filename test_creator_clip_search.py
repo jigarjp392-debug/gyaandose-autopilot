@@ -40,12 +40,44 @@ class CreatorSearchTests(unittest.TestCase):
         self.assertNotIn("approved_for_public_upload", result["leads"][0])
         api.videos().insert.assert_not_called()
 
+    def test_completed_gta_vi_broadcasts_are_ranked_by_total_views(self):
+        api = Mock()
+        channel = discovery.CREATORS["Mythpat"][0]
+        api.channels().list().execute.return_value = {"items": [{
+            "id": channel, "contentDetails": {"relatedPlaylists": {"uploads": "fixture"}}
+        }]}
+        fixtures = (
+            ("StreamGTAVI", "GTA VI from Vice City", "40", True),
+            ("StreamGTA06", "GTA6 Launch", "200", True),
+            ("StreamGTA05", "GTA 5 racing", "300", True),
+            ("StreamGTA60", "GTA 60 joke", "350", True),
+            ("Video_GTAVI", "GTA VI walkthrough", "400", False),
+        )
+        api.playlistItems().list().execute.return_value = {"items": [
+            {"contentDetails": {"videoId": key}} for key, *_ in fixtures
+        ]}
+        api.videos().list().execute.return_value = {"items": [
+            {
+                "id": key,
+                "snippet": {"title": title, "channelId": channel, "categoryId": "20"},
+                "status": {"privacyStatus": "public", "license": "youtube"},
+                "statistics": {"viewCount": views},
+                "liveStreamingDetails": {"actualEndTime": "2026-11-19T15:30:00Z"} if ended else {},
+            }
+            for key, title, views, ended in fixtures
+        ]}
+        result = discovery.youtube_leads(api, channel)
+        self.assertEqual([stream["total_video_views"] for stream in result["gta_vi_livestreams"]], [200, 40])
+        self.assertEqual(result["leads"], [])
+
     def test_reports_failed_provider_for_each_creator(self):
         with patch.object(discovery, "youtube_leads", side_effect=TimeoutError), patch.object(
             discovery, "commons_leads", return_value=[]
         ), patch.object(discovery, "archive_leads", return_value=[]):
             report = discovery.search(None)
-        self.assertEqual(set(report), {"CarryMinati", "Techno Gamerz", "Live Insaan"})
+        self.assertEqual(set(report), {
+            "iShowSpeed", "Mythpat", "BeastBoyShub", "CarryMinati", "Techno Gamerz", "Live Insaan"
+        })
         for checks in report.values():
             self.assertEqual(checks["YouTube"], {"status": "error", "error_type": "TimeoutError", "leads": []})
             self.assertEqual(checks["Wikimedia Commons"]["status"], "ok")
