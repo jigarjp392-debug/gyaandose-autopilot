@@ -21,6 +21,20 @@
       "source_sha1": "49021fea4073791df1197734d1b848d5997f38ed",
       "video_sha256": "fdfc181584ac4f76dd60d6392518c28b9442ad2d3f7a733b3d8cb96fb968fd20",
       "status": "uploaded_public"
+    },
+    {
+      "source_id": "3a4f8c1dd6ffbd3a1c4fb973d7f83e4585e57da5519843a10a9927a3108b14b2",
+      "source_page": "https://www.twitch.tv/ishowspeed/clip/SmokyNaiveSalmonRuleFive-ynbzmGeHby9DpQqU",
+      "source_sha1": "fc00099ef8e1e942c7a7c5977cf6b69127fdc8d2",
+      "video_sha256": "c929843a0b5fde6246fe5ef00474ed3902a29fabc161877b4c690dc485d1b5bf",
+      "status": "uploaded_public"
+    },
+    {
+      "source_id": "eb7795d158d51edab5981b420d175609c427be36485a6d1287d1a4e48aa9ac0b",
+      "source_page": "https://kick.com/carryminati/clips/clip_01M9808KQ377BN9W2BQWC8QTV0",
+      "source_sha1": "c9370c01a179097cbbe308e36aa97b91dd05f26a",
+      "video_sha256": "4654b9fddb3b46a0e8856558ef47504266b88df64b43ad95232a456b5c43fe16",
+      "status": "uploaded_public"
     }
   ]
 }
