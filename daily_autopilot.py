@@ -24,6 +24,7 @@ STATE_BRANCH = "gyaandose-upload-state"
 STATE_PATH = "source_history.json"
 MAX_BYTES = 100 * 1024 * 1024
 SCHEDULED_GAME = "grand-theft-auto-vi"
+SCHEDULED_CLIP_SECONDS = (25, 30)
 SLOTS = {"30 6 * * *", "30 11 * * *", "30 15 * * *"}
 SAFE_MEDIA_ENV = ("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "SYSTEMROOT", "HF_HOME")
 
@@ -123,6 +124,7 @@ def approved_sources(config, history, language, preview, visibility="private"):
         raise PipelineError("Approved source registry is malformed.")
 
     required_game = config.get("required_game")
+    required_duration = config.get("required_clip_seconds")
     sources = [
         source for source in config["sources"]
         if isinstance(source, dict)
@@ -132,10 +134,17 @@ def approved_sources(config, history, language, preview, visibility="private"):
                 else source.get("approved_for_private_upload") is True
             )
         )
-        and (language != "curated" or curated_short.clip_details(source) is not None)
         and (
-            required_game is None
-            or (curated_short.clip_details(source) or {}).get("game") == required_game
+            language != "curated"
+            and required_game is None and required_duration is None
+            or (
+                (clip := curated_short.clip_details(source)) is not None
+                and (required_game is None or clip.get("game") == required_game)
+                and (
+                    required_duration is None
+                    or required_duration[0] <= clip["end_seconds"] - clip["start_seconds"] <= required_duration[1]
+                )
+            )
         )
         and type(source.get("size_bytes")) is int
         and 0 < source["size_bytes"] <= MAX_BYTES
@@ -392,6 +401,7 @@ def main():
         config = read_json(ROOT / "approved_sources.json")
         if args.preview is None:
             config["required_game"] = SCHEDULED_GAME
+            config["required_clip_seconds"] = SCHEDULED_CLIP_SECONDS
         # A disabled scheduled run still validates and uses the approved registry
         # but creates no upload reservation and never calls YouTube.
         public_enabled = os.environ.get("ENABLE_PUBLIC_UPLOAD") == "true"
