@@ -115,6 +115,16 @@ def public_review_matches(source):
     )
 
 
+def automatic_clip(source):
+    clip = curated_short.clip_details(source, allow_reactions=True)
+    if (
+        clip is not None and clip.get("selection") == "reactions"
+        and clip.get("kind") == "gta" and clip.get("game") == SCHEDULED_GAME
+    ):
+        return clip
+    return None
+
+
 def approved_sources(config, history, language, preview, visibility="private"):
     if (
         config.get("configuration_version") != 1
@@ -130,7 +140,15 @@ def approved_sources(config, history, language, preview, visibility="private"):
         if isinstance(source, dict)
         and (
             preview or (
-                public_review_matches(source) if visibility == "public"
+                (
+                    public_review_matches(source)
+                    or (
+                        language == "curated"
+                        and automatic_clip(source) is not None
+                        and source.get("approved_for_public_upload") is True
+                        and source.get("approved_for_automatic_clipping_sha1") == registry.source_hash(source)
+                    )
+                ) if visibility == "public"
                 else source.get("approved_for_private_upload") is True
             )
         )
@@ -138,10 +156,13 @@ def approved_sources(config, history, language, preview, visibility="private"):
             language != "curated"
             and required_game is None and required_duration is None
             or (
-                (clip := curated_short.clip_details(source)) is not None
+                (clip := curated_short.clip_details(source) or (
+                    automatic_clip(source) if language == "curated" else None
+                )) is not None
                 and (required_game is None or clip.get("game") == required_game)
                 and (
                     required_duration is None
+                    or clip.get("selection") == "reactions"
                     or required_duration[0] <= clip["end_seconds"] - clip["start_seconds"] <= required_duration[1]
                 )
             )
@@ -263,9 +284,7 @@ def render(source, language, directory):
         if clip["end_seconds"] > duration:
             raise PipelineError("Approved cut extends past the end of the footage.")
         output = directory / "shorts_output/curated_short.mp4"
-        curated_short.render(footage, output, clip, media_env())
-        expected_duration = clip["end_seconds"] - clip["start_seconds"]
-        validate_render(output, expected_duration - 0.15, expected_duration + 0.15)
+        render_curated(footage, output, clip)
         return output
 
     if not 20 <= duration <= 600:
@@ -286,6 +305,62 @@ def render(source, language, directory):
     output = directory / "shorts_output/gaming_short_01.mp4"
     validate_render(output, 20, 45.15)
     return output
+
+
+def render_curated(footage, output, clip):
+    curated_short.render(footage, output, clip, media_env())
+    expected_duration = clip["end_seconds"] - clip["start_seconds"]
+    validate_render(output, expected_duration - 0.15, expected_duration + 0.15)
+
+
+def render_options(source, language, directory):
+    clip = automatic_clip(source) if language == "curated" else None
+    if clip is None:
+        video = render(source, language, directory)
+        if video is not None:
+            yield video, curated_short.clip_details(source)
+        return
+
+    input_dir = directory / "download_output"
+    input_dir.mkdir()
+    footage = input_dir / "source_video.webm"
+    verified_download(source, footage)
+    _, _, duration = probe(footage)
+    minimum, maximum = SCHEDULED_CLIP_SECONDS
+    if not minimum <= duration <= 600:
+        return
+
+    save_json(input_dir / "source_metadata.json", source)
+    run_stage("transcribe.py", directory)
+    transcript = read_json(directory / "transcription_output/transcript.json")
+    source_language = "en" if source["language"].lower() in {"en", "english"} else "hi"
+    if not ready_transcript(transcript, source_language):
+        return
+    run_stage("highlight.py", directory)
+    highlights = read_json(directory / "highlight_output/highlights.json")
+    for index, highlight in enumerate(highlights["highlights"]):
+        start = highlight["start"]
+        # Leave room for encoder frame rounding at both duration limits.
+        end = min(duration, highlight["end"], start + maximum - 0.15)
+        if not 0 <= start <= end - minimum - 0.15:
+            continue
+        window = dict(clip, start_seconds=start, end_seconds=end)
+        output = directory / "shorts_output" / f"reaction-{index}.mp4"
+        render_curated(footage, output, window)
+        yield output, window
+
+
+def pick_video(source, language, directory, history, screen_public):
+    screened_out = False
+    for video, clip in render_options(source, language, directory):
+        digest = registry.file_sha256(video)
+        if any(record.get("video_sha256") == digest for record in history["records"]):
+            continue
+        if screen_public and not content_screen.clear_for_publication(video):
+            screened_out = True
+            continue
+        return video, clip, screened_out
+    return None, None, screened_out
 
 
 def validate_render(output, minimum, maximum):
@@ -333,24 +408,19 @@ def process(ledger, config, language, directory, report, preview, visibility="pr
     for index, source in enumerate(candidates):
         work = directory / f"candidate-{index}"
         work.mkdir()
-        video = render(source, language, work)
+        video, clip, candidate_screened_out = pick_video(
+            source, language, work, history, not preview and visibility == "public"
+        )
+        screened_out |= candidate_screened_out
         if video is None:
             continue
 
-        digest = registry.file_sha256(video)
-        if any(record.get("video_sha256") == digest for record in history["records"]):
-            continue
-
         if language == "curated":
-            metadata = curated_short.metadata(source, curated_short.clip_details(source))
+            metadata = curated_short.metadata(source, clip)
         else:
             metadata = gemini_metadata(work)
         if preview:
             return "preview_ready"
-
-        if visibility == "public" and not content_screen.clear_for_publication(video):
-            screened_out = True
-            continue
 
         audience = source.get("made_for_kids")
         if type(audience) is not bool:
