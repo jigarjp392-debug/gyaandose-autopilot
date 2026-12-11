@@ -35,6 +35,13 @@
       "source_sha1": "c9370c01a179097cbbe308e36aa97b91dd05f26a",
       "video_sha256": "4654b9fddb3b46a0e8856558ef47504266b88df64b43ad95232a456b5c43fe16",
       "status": "uploaded_public"
+    },
+    {
+      "source_id": "315cb542938d3994b5059446701288f8a6daa0c79030c9fd22bacab9e31d539a",
+      "source_page": "https://kick.com/jonathangaming/clips/clip_01M7R4TH4520BMB9STQZ324CJT",
+      "source_sha1": "1ff0531a48fd14bd92bb34ff116c64e54e68eebf",
+      "video_sha256": "e06113ebb8a84dbda05357bd3bb888fe80a27159e8b942d339e8c7319af6718c",
+      "status": "uploaded_public"
     }
   ]
 }
